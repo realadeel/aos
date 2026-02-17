@@ -1,0 +1,28 @@
+[Unit]
+Description=AgentOS Agent Runtime Host
+After=dbus.service broker-dispatchd.service inference-routerd.service
+Requires=broker-dispatchd.service inference-routerd.service
+Wants=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.agentos.Agentd
+ExecStart=/usr/bin/agentd
+User=_agentd
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=3
+StartLimitIntervalSec=30
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

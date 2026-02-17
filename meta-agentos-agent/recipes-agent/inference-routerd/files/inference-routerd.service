@@ -1,0 +1,28 @@
+[Unit]
+Description=AgentOS Inference Fabric Router
+After=dbus.service net-brokerd.service sys-monitord.service
+Requires=net-brokerd.service sys-monitord.service
+Wants=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.agentos.InferenceRouterd
+ExecStart=/usr/bin/inference-routerd
+User=_inference-router
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=3
+StartLimitIntervalSec=30
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

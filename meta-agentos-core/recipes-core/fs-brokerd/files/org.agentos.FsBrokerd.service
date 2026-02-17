@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.FsBrokerd
+Exec=/usr/bin/fs-brokerd
+User=_fs-broker
+SystemdService=fs-brokerd.service

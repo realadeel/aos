@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.PolicyEngine
+Exec=/usr/bin/policy-engine
+User=_policy-engine
+SystemdService=policy-engine.service

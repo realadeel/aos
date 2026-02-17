@@ -1,0 +1,28 @@
+[Unit]
+Description=AgentOS Web Control Plane
+After=dbus.service agentd.service
+Requires=agentd.service
+Wants=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.agentos.UiWeb
+ExecStart=/usr/bin/ui-web
+User=_ui-web
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=3
+StartLimitIntervalSec=30
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target
