@@ -2,7 +2,7 @@ SUMMARY = "whisper.cpp - High-performance speech recognition"
 DESCRIPTION = "Port of OpenAI's Whisper model in C/C++ for efficient local inference. Supports NEON on ARM64."
 HOMEPAGE = "https://github.com/ggerganov/whisper.cpp"
 LICENSE = "MIT"
-LIC_FILES_CHKSUM = "file://LICENSE;md5=96e12cb48756157e90417f4f3c4edd1c"
+LIC_FILES_CHKSUM = "file://LICENSE;md5=1539dadbedb60aa18519febfeab70632"
 
 SRC_URI = "git://github.com/ggerganov/whisper.cpp.git;branch=master;protocol=https"
 SRCREV = "6266a9f9e56a5b925e9892acf650f3eb1245814d"

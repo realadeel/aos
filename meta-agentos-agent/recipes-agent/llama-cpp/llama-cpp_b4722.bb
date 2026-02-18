@@ -2,7 +2,7 @@ SUMMARY = "llama.cpp - Local LLM inference engine"
 DESCRIPTION = "Efficient C/C++ implementation for running large language models locally. Supports GGUF format with NEON on ARM64."
 HOMEPAGE = "https://github.com/ggerganov/llama.cpp"
 LICENSE = "MIT"
-LIC_FILES_CHKSUM = "file://LICENSE;md5=96e12cb48756157e90417f4f3c4edd1c"
+LIC_FILES_CHKSUM = "file://LICENSE;md5=1539dadbedb60aa18519febfeab70632"
 
 SRC_URI = "git://github.com/ggerganov/llama.cpp.git;branch=master;protocol=https"
 SRCREV = "68ff663a04ed92044a9937bcae353e9d9733f9cd"
