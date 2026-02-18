@@ -1,35 +1,358 @@
 #!/usr/bin/env python3
+"""AgentOS Inference Fabric Router.
+
+Routes inference requests (LLM, ASR, TTS) to local or cloud backends
+based on policy, device state, and availability.
+
+Routing decision factors (from spec §8.2):
+  Hard: policy allows cloud? network available? local model installed?
+  Soft: CPU load, thermal, battery, request size
+
+Circuit breaker: 5 cloud failures in 60s → 120s cooldown.
+"""
+
 import dbus
 import dbus.service
 import dbus.mainloop.glib
 from gi.repository import GLib
+import json
 import time
 import logging
 
 logging.basicConfig(level=logging.INFO, format='%(name)s: %(message)s')
 logger = logging.getLogger('inference-routerd')
 
-class InferenceRouterd(dbus.service.Object):
+# Routing thresholds
+CPU_THRESHOLD = 80.0       # prefer cloud if CPU > 80%
+THERMAL_THRESHOLD_C = 75.0  # prefer cloud if temp > 75°C
+BATTERY_THRESHOLD = 20     # prefer cloud if battery < 20%
+RAM_MIN_MB = 256           # prefer cloud if available RAM < 256MB
+
+# Circuit breaker settings
+CB_FAILURE_THRESHOLD = 5
+CB_FAILURE_WINDOW_S = 60
+CB_COOLDOWN_S = 120
+
+
+class CircuitBreaker:
+    """Circuit breaker for cloud inference failures."""
+
+    def __init__(self):
+        self.failures = []  # timestamps of recent failures
+        self.open_until = 0  # timestamp when breaker closes
+
+    @property
+    def is_open(self):
+        """True if the circuit breaker is open (cloud blocked)."""
+        now = time.monotonic()
+        if now < self.open_until:
+            return True
+        # Auto-close after cooldown
+        if self.open_until > 0:
+            self.open_until = 0
+            logger.info('circuit breaker closed')
+        return False
+
+    def record_failure(self):
+        """Record a cloud failure. Opens breaker if threshold exceeded."""
+        now = time.monotonic()
+        self.failures.append(now)
+
+        # Remove old failures outside window
+        cutoff = now - CB_FAILURE_WINDOW_S
+        self.failures = [t for t in self.failures if t > cutoff]
+
+        if len(self.failures) >= CB_FAILURE_THRESHOLD:
+            self.open_until = now + CB_COOLDOWN_S
+            self.failures = []
+            logger.warning('circuit breaker OPEN for %ds', CB_COOLDOWN_S)
+            return True
+        return False
+
+    def record_success(self):
+        """Record a successful cloud request."""
+        self.failures = []
+
+
+class InferenceRouterService(dbus.service.Object):
+    """D-Bus service for inference routing."""
+
+    IFACE = 'org.agentos.InferenceRouterd'
+
     def __init__(self, bus):
         self._start_time = time.monotonic()
-        bus_name = dbus.service.BusName('org.agentos.InferenceRouterd', bus)
-        super().__init__(bus_name, '/org/agentos/InferenceRouterd')
+        self._bus = bus
+        self._bus_name = dbus.service.BusName(self.IFACE, bus)
+        super().__init__(self._bus_name, '/org/agentos/InferenceRouterd')
+
+        self._circuit_breaker = CircuitBreaker()
+        self._stats = {
+            'total_requests': 0,
+            'local_routes': 0,
+            'cloud_routes': 0,
+            'failures': 0,
+        }
         logger.info('registered on D-Bus')
 
-    @dbus.service.method('org.agentos.InferenceRouterd',
-                         in_signature='', out_signature='sst')
+    def _get_proxy(self, bus_name, obj_path):
+        """Get a D-Bus proxy."""
+        try:
+            return self._bus.get_object(bus_name, obj_path)
+        except dbus.DBusException:
+            return None
+
+    def _get_sys_metrics(self):
+        """Query sys-monitord for current device state."""
+        try:
+            proxy = self._get_proxy('org.agentos.SysMonitord',
+                                    '/org/agentos/SysMonitord')
+            if proxy is None:
+                # Conservative defaults if sys-monitord unavailable
+                return {
+                    'cpu_percent': 90.0,
+                    'thermal_max_c': 80.0,
+                    'available_ram_mb': 128,
+                    'battery_percent': 10,
+                    'network_state': 'unknown',
+                }
+
+            iface = dbus.Interface(proxy, 'org.agentos.SysMonitord')
+
+            cpu = json.loads(str(iface.GetCpu()))
+            memory = json.loads(str(iface.GetMemory()))
+            thermal = json.loads(str(iface.GetThermal()))
+            network = json.loads(str(iface.GetNetwork()))
+
+            # Get max thermal reading
+            max_temp = 0.0
+            for zone in thermal:
+                temp = zone.get('temp_c', 0)
+                if temp > max_temp:
+                    max_temp = temp
+
+            return {
+                'cpu_percent': cpu.get('cpu', 0),
+                'thermal_max_c': max_temp,
+                'available_ram_mb': memory.get('available_mb', 0),
+                'battery_percent': 100,  # Pi 5 has no battery
+                'network_state': network.get('wlan0_state', 'unknown'),
+            }
+        except Exception as e:
+            logger.error('sys-monitord query failed: %s', e)
+            return {
+                'cpu_percent': 90.0,
+                'thermal_max_c': 80.0,
+                'available_ram_mb': 128,
+                'battery_percent': 10,
+                'network_state': 'unknown',
+            }
+
+    def _decide_route(self, request_type, opts):
+        """Decide whether to route locally or to cloud.
+
+        Returns (backend, reason_codes) where backend is 'local' or 'cloud'.
+        """
+        metrics = self._get_sys_metrics()
+        reasons = []
+
+        # Hard constraint: no local models yet in v0.1
+        has_local_model = False  # TODO: query model-managerd when available
+
+        # Hard constraint: network needed for cloud
+        network_up = metrics['network_state'] in ('up', 'unknown')
+
+        # Circuit breaker
+        if self._circuit_breaker.is_open:
+            reasons.append('circuit_breaker_open')
+            if has_local_model:
+                return 'local', reasons
+            else:
+                return 'cloud', reasons + ['no_local_model', 'forced']
+
+        # Soft constraints — prefer cloud when device stressed
+        prefer_cloud = False
+        if metrics['cpu_percent'] > CPU_THRESHOLD:
+            prefer_cloud = True
+            reasons.append('cpu_high')
+        if metrics['thermal_max_c'] > THERMAL_THRESHOLD_C:
+            prefer_cloud = True
+            reasons.append('thermal_high')
+        if metrics['available_ram_mb'] < RAM_MIN_MB:
+            prefer_cloud = True
+            reasons.append('ram_low')
+        if metrics['battery_percent'] < BATTERY_THRESHOLD:
+            prefer_cloud = True
+            reasons.append('battery_low')
+
+        # Decision
+        if has_local_model and not prefer_cloud:
+            return 'local', reasons + ['local_model_available']
+        elif network_up:
+            return 'cloud', reasons + ['cloud_selected']
+        elif has_local_model:
+            return 'local', reasons + ['no_network_fallback_local']
+        else:
+            return 'cloud', reasons + ['no_local_model']
+
+    def _emit_audit(self, event_type, data):
+        """Emit audit event to auditor."""
+        try:
+            proxy = self._get_proxy('org.agentos.Auditor',
+                                    '/org/agentos/Auditor')
+            if proxy:
+                iface = dbus.Interface(proxy, 'org.agentos.Auditor')
+                event = dict(data)
+                event['event'] = event_type
+                iface.LogEvent(json.dumps(event))
+        except Exception:
+            pass
+
+    def _do_cloud_inference(self, request_type, prompt, opts):
+        """Execute cloud inference via net-brokerd.
+
+        For v0.1, returns a placeholder response. Real cloud backends
+        will be wired in when API keys and endpoint config are added.
+        """
+        # In v0.1, we don't have real cloud endpoints configured.
+        # Return a structured placeholder that shows the routing worked.
+        return {
+            'backend': 'cloud',
+            'status': 'simulated',
+            'response': '[cloud %s: endpoint not yet configured]' % (
+                request_type),
+            'note': 'Wire cloud API keys in /etc/agentos/inference.conf',
+        }
+
+    def _do_local_inference(self, request_type, prompt, opts):
+        """Execute local inference.
+
+        For v0.1, returns a placeholder. Real local backends (llama.cpp, etc.)
+        will be added when model-managerd is implemented.
+        """
+        return {
+            'backend': 'local',
+            'status': 'simulated',
+            'response': '[local %s: no model installed]' % request_type,
+            'note': 'Install a local model via model-managerd',
+        }
+
+    @dbus.service.method(IFACE, in_signature='', out_signature='sst')
     def Health(self):
+        """Return service health status."""
         uptime = int(time.monotonic() - self._start_time)
-        return ('healthy', 'inference-routerd stub running', uptime)
+        cb_state = 'open' if self._circuit_breaker.is_open else 'closed'
+        details = '%d requests (L:%d C:%d), circuit breaker: %s' % (
+            self._stats['total_requests'],
+            self._stats['local_routes'],
+            self._stats['cloud_routes'],
+            cb_state)
+        return ('healthy', details, uptime)
+
+    @dbus.service.method(IFACE, in_signature='sss', out_signature='s')
+    def Infer(self, request_type, prompt, opts_json):
+        """Submit an inference request.
+
+        Args:
+            request_type: "llm", "asr", "tts", or "embed"
+            prompt: the input text/data
+            opts_json: JSON options (model preference, max_tokens, etc.)
+
+        Returns:
+            JSON: {backend, status, response, route_decision}
+        """
+        self._stats['total_requests'] += 1
+        request_type = str(request_type)
+        prompt = str(prompt)
+
+        try:
+            opts = json.loads(opts_json) if opts_json else {}
+        except (json.JSONDecodeError, TypeError):
+            opts = {}
+
+        # Decide route
+        backend, reason_codes = self._decide_route(request_type, opts)
+        metrics = self._get_sys_metrics()
+
+        # Emit routing audit event
+        self._emit_audit('inference.route.selected', {
+            'backend': backend,
+            'request_type': request_type,
+            'reason_codes': reason_codes,
+            'sys_monitor_snapshot': {
+                'cpu': metrics['cpu_percent'],
+                'thermal': metrics['thermal_max_c'],
+                'ram_available_mb': metrics['available_ram_mb'],
+                'battery': metrics['battery_percent'],
+            },
+        })
+
+        # Execute
+        if backend == 'local':
+            self._stats['local_routes'] += 1
+            result = self._do_local_inference(request_type, prompt, opts)
+        else:
+            self._stats['cloud_routes'] += 1
+            result = self._do_cloud_inference(request_type, prompt, opts)
+
+            # Circuit breaker tracking
+            if result.get('status') == 'error':
+                opened = self._circuit_breaker.record_failure()
+                self._stats['failures'] += 1
+                if opened:
+                    self._emit_audit('inference.circuit_breaker.open', {
+                        'backend': 'cloud',
+                        'failure_count': CB_FAILURE_THRESHOLD,
+                        'cooldown_seconds': CB_COOLDOWN_S,
+                    })
+            else:
+                self._circuit_breaker.record_success()
+
+        result['route_decision'] = {
+            'backend': backend,
+            'reason_codes': reason_codes,
+        }
+
+        logger.info('%s request -> %s (%s)',
+                     request_type, backend, ', '.join(reason_codes))
+
+        return json.dumps(result)
+
+    @dbus.service.method(IFACE, in_signature='', out_signature='s')
+    def GetStats(self):
+        """Return routing statistics as JSON."""
+        stats = dict(self._stats)
+        stats['circuit_breaker'] = (
+            'open' if self._circuit_breaker.is_open else 'closed')
+        stats['uptime_seconds'] = int(
+            time.monotonic() - self._start_time)
+        return json.dumps(stats)
+
+    @dbus.service.method(IFACE, in_signature='', out_signature='s')
+    def GetRoutePreview(self):
+        """Preview what route would be chosen right now (without executing).
+
+        Returns JSON with current metrics and the routing decision.
+        """
+        metrics = self._get_sys_metrics()
+        backend, reasons = self._decide_route('llm', {})
+        return json.dumps({
+            'would_route_to': backend,
+            'reason_codes': reasons,
+            'current_metrics': metrics,
+            'circuit_breaker': (
+                'open' if self._circuit_breaker.is_open else 'closed'),
+        })
+
 
 def main():
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
     logger.info('starting')
-    service = InferenceRouterd(bus)
+    service = InferenceRouterService(bus)
     loop = GLib.MainLoop()
     logger.info('running')
     loop.run()
+
 
 if __name__ == '__main__':
     main()
