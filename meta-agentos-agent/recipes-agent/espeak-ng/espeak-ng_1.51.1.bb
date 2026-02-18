@@ -30,6 +30,7 @@ DEPENDS:class-native = ""
 # subdir — those compat headers shadow glibc system headers and break
 # cross-compilation (duplicate type defs for intmax_t, size_t, etc.)
 CFLAGS:append = " -I${S}/src/include"
+CPPFLAGS:append = " -I${S}/src/include"
 
 EXTRA_OECONF = " \
     --without-async \
@@ -38,53 +39,37 @@ EXTRA_OECONF = " \
     --without-pcaudiolib \
 "
 
-# Also pass via CPPFLAGS which autotools always honors
-CPPFLAGS:append = " -I${S}/src/include"
-
-# The Makefile references dictsource/ with relative paths from the build dir.
-# When Yocto builds out-of-tree, the build dir doesn't have dictsource/.
-# Create symlinks so the relative paths resolve.
-do_compile:prepend() {
-    if [ ! -e ${B}/dictsource ] && [ -d ${S}/dictsource ]; then
-        ln -sf ${S}/dictsource ${B}/dictsource
-    fi
-    if [ ! -e ${B}/espeak-ng-data ] && [ -d ${S}/espeak-ng-data ]; then
-        ln -sf ${S}/espeak-ng-data ${B}/espeak-ng-data
-    fi
-}
-
-# Cross-compilation fix: the Makefile compiles the espeak-ng binary and then
+# Cross-compilation fix: the Makefile compiles the espeak-ng binary then
 # immediately runs it to generate phoneme data (--compile-phonemes,
-# --compile-intonations). This fails because the aarch64 binary can't run on
-# x86_64. Fix: after autotools builds libraries/binary, replace the libtool
-# wrapper src/espeak-ng with one that calls the native-built binary, so
-# phoneme data generation uses the host-executable native version.
+# --compile-intonations). During cross-compilation the aarch64 binary
+# can't execute on x86_64.
 #
-# The trick: we override do_compile to run make twice:
-# 1. Build just the library and binary (which fails at data generation)
-# 2. Swap in the native binary, then let make finish data generation
+# Strategy: run make with -k (keep going past exec failures), then swap
+# the libtool wrapper with one that calls the native binary, then re-run
+# make. The second pass only rebuilds the failed phoneme data targets
+# since the binary/library are already up to date.
 do_compile:class-target() {
-    # Build the library and binary — ignore errors from data generation
-    # (it will fail trying to execute the aarch64 binary)
-    oe_runmake -k src/espeak-ng libespeak-ng.la || true
+    # First pass: builds binary + library, fails at phoneme data generation
+    oe_runmake -k || true
 
-    # Now replace the libtool wrapper script so it runs the native binary
-    # The Makefile invokes 'src/espeak-ng' which is a libtool wrapper
-    mv ${B}/src/espeak-ng ${B}/src/espeak-ng.target 2>/dev/null || true
+    # Replace the libtool wrapper with one that delegates to native binary
+    if [ -f ${S}/src/espeak-ng ]; then
+        mv ${S}/src/espeak-ng ${S}/src/espeak-ng.target
+    fi
 
-    cat > ${B}/src/espeak-ng <<EOF
+    cat > ${S}/src/espeak-ng <<'ENDWRAPPER'
 #!/bin/sh
-# Wrapper: run native espeak-ng for phoneme data compilation
-ESPEAK_DATA_PATH=${B} exec ${STAGING_BINDIR_NATIVE}/espeak-ng "\$@"
-EOF
-    chmod +x ${B}/src/espeak-ng
+ESPEAK_DATA_PATH=@SRCDIR@ exec @NATIVE_BIN@ "$@"
+ENDWRAPPER
+    sed -i "s|@SRCDIR@|${S}|g;s|@NATIVE_BIN@|${STAGING_BINDIR_NATIVE}/espeak-ng|g" ${S}/src/espeak-ng
+    chmod +x ${S}/src/espeak-ng
 
-    # Now run the full build — data generation will use the native binary
+    # Second pass: only phoneme data targets rebuild (binary already done)
     oe_runmake
 
-    # Restore the target binary for installation
-    if [ -f ${B}/src/espeak-ng.target ]; then
-        mv ${B}/src/espeak-ng.target ${B}/src/espeak-ng
+    # Restore the real target libtool wrapper for install
+    if [ -f ${S}/src/espeak-ng.target ]; then
+        mv ${S}/src/espeak-ng.target ${S}/src/espeak-ng
     fi
 }
 
