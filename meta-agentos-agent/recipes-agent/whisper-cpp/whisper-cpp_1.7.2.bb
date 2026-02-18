@@ -11,6 +11,9 @@ S = "${WORKDIR}/git"
 
 inherit cmake
 
+# Build static libs — whisper-cli is invoked as a subprocess by
+# inference-routerd, nothing links against libwhisper.so at runtime.
+# Static build avoids libggml.so file conflicts with llama-cpp.
 EXTRA_OECMAKE = " \
     -DWHISPER_BUILD_EXAMPLES=ON \
     -DWHISPER_BUILD_TESTS=OFF \
@@ -19,7 +22,7 @@ EXTRA_OECMAKE = " \
     -DWHISPER_NO_FMA=ON \
     -DWHISPER_NO_F16C=ON \
     -DGGML_NEON=ON \
-    -DBUILD_SHARED_LIBS=ON \
+    -DBUILD_SHARED_LIBS=OFF \
 "
 
 # Ensure NEON is enabled for ARM64
@@ -27,32 +30,12 @@ EXTRA_OECMAKE:append:aarch64 = " -DGGML_NEON=ON"
 
 do_install() {
     install -d ${D}${bindir}
-    # Main CLI binary
+    # Main CLI binary (statically linked, self-contained)
     if [ -f ${B}/bin/whisper-cli ]; then
         install -m 0755 ${B}/bin/whisper-cli ${D}${bindir}/whisper-cli
     elif [ -f ${B}/bin/main ]; then
         install -m 0755 ${B}/bin/main ${D}${bindir}/whisper-cli
     fi
-
-    # Shared library
-    # Shared libraries — only create dir if we have libs to install
-    found_libs=0
-    for f in ${B}/src/libwhisper.so* ${B}/ggml/src/libggml*.so*; do
-        if [ -f "$f" ]; then
-            found_libs=1
-            break
-        fi
-    done
-    if [ "$found_libs" = "1" ]; then
-        install -d ${D}${libdir}
-        for f in ${B}/src/libwhisper.so* ${B}/ggml/src/libggml*.so*; do
-            if [ -f "$f" ]; then
-                install -m 0755 "$f" ${D}${libdir}/
-            fi
-        done
-    fi
 }
 
-INSANE_SKIP:${PN} = "dev-so dev-elf dev-deps"
-INSANE_SKIP:${PN}-dev = "dev-elf"
-FILES:${PN} += "${libdir}/*.so*"
+INSANE_SKIP:${PN} = "already-stripped ldflags"
