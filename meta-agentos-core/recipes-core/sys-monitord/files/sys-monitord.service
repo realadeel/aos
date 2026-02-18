@@ -13,6 +13,7 @@ RestartSec=5
 StartLimitBurst=3
 StartLimitIntervalSec=30
 
+# Sandboxing — needs read access to /sys and /proc for metrics
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
@@ -22,6 +23,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 SystemCallFilter=@system-service
+ReadOnlyPaths=/sys /proc
 
 [Install]
 WantedBy=multi-user.target
