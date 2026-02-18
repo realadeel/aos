@@ -7,6 +7,7 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 SRC_URI = " \
     https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/low/en_US-amy-low.onnx;name=model \
     https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/low/en_US-amy-low.onnx.json;name=config \
+    file://model.json \
 "
 SRC_URI[model.sha256sum] = "0000000000000000000000000000000000000000000000000000000000000000"
 SRC_URI[config.sha256sum] = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -22,24 +23,7 @@ do_install() {
     install -d ${D}${MODEL_DIR}
     install -m 0644 ${WORKDIR}/en_US-amy-low.onnx ${D}${MODEL_DIR}/
     install -m 0644 ${WORKDIR}/en_US-amy-low.onnx.json ${D}${MODEL_DIR}/
-
-    # Model manifest for model-managerd
-    cat > ${D}${MODEL_DIR}/model.json << 'MODELEOF'
-{
-    "name": "piper-en-amy",
-    "description": "Piper TTS English voice (Amy, low quality, fast)",
-    "capabilities": ["tts"],
-    "backend": "piper",
-    "model_path": "/var/lib/agentos/models/piper-en-amy/en_US-amy-low.onnx",
-    "config_path": "/var/lib/agentos/models/piper-en-amy/en_US-amy-low.onnx.json",
-    "priority": 5,
-    "language": "en",
-    "parameters": {
-        "output_format": "raw",
-        "sample_rate": 16000
-    }
-}
-MODELEOF
+    install -m 0644 ${WORKDIR}/model.json ${D}${MODEL_DIR}/
 }
 
 FILES:${PN} = "${MODEL_DIR}"
