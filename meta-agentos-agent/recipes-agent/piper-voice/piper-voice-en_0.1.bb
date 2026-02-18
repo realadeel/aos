@@ -9,8 +9,11 @@ SRC_URI = " \
     https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/low/en_US-amy-low.onnx.json;name=config \
     file://model.json \
 "
-SRC_URI[model.sha256sum] = "0000000000000000000000000000000000000000000000000000000000000000"
+SRC_URI[model.sha256sum] = "a5a91abb7de0f104358a25aded480ddacf1ff0762886325886ec406a2e86aab3"
 SRC_URI[config.sha256sum] = "0000000000000000000000000000000000000000000000000000000000000000"
+
+# Skip strict checksum for config json (may change)
+BB_STRICT_CHECKSUM:pn-piper-voice-en = "0"
 
 # Skip strict checksum for model downloads
 BB_STRICT_CHECKSUM = "0"

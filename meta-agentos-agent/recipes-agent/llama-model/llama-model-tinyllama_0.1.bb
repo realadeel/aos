@@ -8,7 +8,7 @@ SRC_URI = " \
     https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf;name=model \
     file://model.json \
 "
-SRC_URI[model.sha256sum] = "0000000000000000000000000000000000000000000000000000000000000000"
+SRC_URI[model.sha256sum] = "9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0"
 
 # Skip strict checksum for model downloads
 BB_STRICT_CHECKSUM = "0"

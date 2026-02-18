@@ -41,4 +41,5 @@ do_install:append() {
 FILES:${PN} += " \
     ${libdir}/alsa-lib/*.so \
     ${sysconfdir}/asound.conf \
+    ${systemd_system_unitdir}/bluealsa-aplay.service \
 "

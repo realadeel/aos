@@ -8,7 +8,7 @@ SRC_URI = " \
     https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin;name=model \
     file://model.json \
 "
-SRC_URI[model.sha256sum] = "0000000000000000000000000000000000000000000000000000000000000000"
+SRC_URI[model.sha256sum] = "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f"
 
 # Skip checksum verification for model downloads (hashes change with updates)
 BB_STRICT_CHECKSUM = "0"
