@@ -4,8 +4,8 @@ HOMEPAGE = "https://github.com/rhasspy/piper"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
-# Pre-built ARM64 binary release
-SRC_URI = "https://github.com/rhasspy/piper/releases/download/${PV}/piper_linux_aarch64.tar.gz;name=binary"
+# Pre-built ARM64 binary release (tag is 2023.11.14-2)
+SRC_URI = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz;name=binary"
 SRC_URI[binary.sha256sum] = "0000000000000000000000000000000000000000000000000000000000000000"
 
 # Skip strict checksum for pre-built binaries (hash may change)
