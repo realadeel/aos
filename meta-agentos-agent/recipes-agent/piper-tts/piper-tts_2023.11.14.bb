@@ -42,10 +42,10 @@ do_install() {
         fi
     done
 
-    # espeak-ng-data bundled with piper
+    # espeak-ng-data at the standard location where piper/espeak-ng expect it
     if [ -d "${S}/espeak-ng-data" ]; then
-        install -d ${D}${datadir}/piper
-        cp -R ${S}/espeak-ng-data ${D}${datadir}/piper/
+        install -d ${D}${datadir}
+        cp -R ${S}/espeak-ng-data ${D}${datadir}/espeak-ng-data
     fi
 
     # ONNX Runtime model data
@@ -58,4 +58,5 @@ do_install() {
 FILES:${PN} += " \
     ${libdir}/*.so* \
     ${datadir}/piper \
+    ${datadir}/espeak-ng-data \
 "
