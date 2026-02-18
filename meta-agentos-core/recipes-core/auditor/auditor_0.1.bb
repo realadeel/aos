@@ -20,7 +20,7 @@ USERADD_PARAM:${PN} = "-r -s /bin/false -d /nonexistent _auditor"
 SYSTEMD_SERVICE:${PN} = "auditor.service"
 SYSTEMD_AUTO_ENABLE = "enable"
 
-RDEPENDS:${PN} = "python3 python3-dbus python3-pygobject"
+RDEPENDS:${PN} = "python3 python3-dbus python3-pygobject python3-json"
 
 do_install() {
     install -d ${D}${bindir}
