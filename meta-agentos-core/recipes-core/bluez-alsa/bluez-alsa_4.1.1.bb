@@ -2,7 +2,7 @@ SUMMARY = "BlueALSA - Bluetooth Audio ALSA Backend"
 DESCRIPTION = "ALSA PCM plugin for BlueZ, providing audio routing to/from Bluetooth devices without PipeWire or PulseAudio"
 HOMEPAGE = "https://github.com/Arkq/bluez-alsa"
 LICENSE = "MIT"
-LIC_FILES_CHKSUM = "file://LICENSE;md5=1b3a5c8a81eeb07f0e5edab9b4e8a294"
+LIC_FILES_CHKSUM = "file://LICENSE;md5=143bc4e73f39cc5e89d6e096ac0315ba"
 
 SRC_URI = "git://github.com/Arkq/bluez-alsa.git;branch=master;protocol=https \
            file://bluealsa.service \
