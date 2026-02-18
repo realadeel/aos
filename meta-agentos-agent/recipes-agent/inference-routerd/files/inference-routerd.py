@@ -699,7 +699,7 @@ class InferenceRouterService(dbus.service.Object):
         if not output_path:
             fd, output_path = tempfile.mkstemp(
                 suffix='.raw', prefix='tts_',
-                dir='/tmp/agentos/utterances')
+                dir='/run/agentos/utterances')
             os.close(fd)
 
         # Build piper command (reads text from stdin, writes audio to stdout)
@@ -806,10 +806,40 @@ class InferenceRouterService(dbus.service.Object):
             },
         })
 
-        # Execute
+        # Execute — with fallback from local to cloud on failure
         if backend == 'local':
             self._stats['local_routes'] += 1
             result = self._do_local_inference(request_type, prompt, opts)
+
+            # Fallback to cloud if local failed and cloud is available
+            if result.get('status') == 'error':
+                cloud_cfg = self._config.get('cloud', {})
+                has_cloud_key = bool(cloud_cfg.get('api_key'))
+                if has_cloud_key and not self._circuit_breaker.is_open:
+                    local_error = result.get('error', '')
+                    logger.warning('local failed (%s), falling back to cloud',
+                                   local_error)
+                    self._stats['cloud_routes'] += 1
+                    result = self._do_cloud_inference(
+                        request_type, prompt, opts)
+                    result['fallback_from'] = 'local'
+                    result['local_error'] = local_error
+                    backend = 'cloud'
+                    reason_codes.append('local_failed_fallback_cloud')
+
+                    # Circuit breaker tracking for fallback cloud call
+                    if result.get('status') == 'error':
+                        opened = self._circuit_breaker.record_failure()
+                        self._stats['failures'] += 1
+                        if opened:
+                            self._emit_audit(
+                                'inference.circuit_breaker.open', {
+                                    'backend': 'cloud',
+                                    'failure_count': CB_FAILURE_THRESHOLD,
+                                    'cooldown_seconds': CB_COOLDOWN_S,
+                                })
+                    else:
+                        self._circuit_breaker.record_success()
         else:
             self._stats['cloud_routes'] += 1
             result = self._do_cloud_inference(request_type, prompt, opts)

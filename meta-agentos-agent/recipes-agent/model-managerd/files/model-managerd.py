@@ -174,11 +174,16 @@ class ModelManagerService(dbus.service.Object):
         Looks for /var/lib/agentos/models/*/model.json files installed
         by model recipes (whisper-model, piper-voice, llama-model, etc.)
         and registers any that aren't already in the manifest.
+
+        Also prunes stale manifest entries whose model.json no longer
+        exists on disk (e.g., model directory was removed/renamed).
         """
         models_dir = self._store.models_dir
         if not os.path.isdir(models_dir):
             return
 
+        # Phase 1: Discover models on disk
+        disk_model_ids = set()
         registered = 0
         for entry in os.listdir(models_dir):
             model_dir = os.path.join(models_dir, entry)
@@ -194,6 +199,7 @@ class ModelManagerService(dbus.service.Object):
                     info = json.load(f)
 
                 model_id = info.get('name', entry)
+                disk_model_ids.add(model_id)
 
                 # Skip if already registered
                 if model_id in self._store.models:
@@ -207,6 +213,13 @@ class ModelManagerService(dbus.service.Object):
 
         if registered > 0:
             logger.info('auto-registered %d new models', registered)
+
+        # Phase 2: Prune stale entries not found on disk
+        stale_ids = [mid for mid in self._store.models
+                     if mid not in disk_model_ids]
+        for mid in stale_ids:
+            self._store.unregister_model(mid)
+            logger.info('pruned stale model: %s (no longer on disk)', mid)
 
     def _emit_audit(self, event_type, data):
         """Log an audit event to the auditor."""

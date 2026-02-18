@@ -24,6 +24,7 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 SystemCallFilter=@system-service
 ReadOnlyPaths=/etc/agentos
+ReadWritePaths=/run/agentos/utterances
 
 [Install]
 WantedBy=multi-user.target
