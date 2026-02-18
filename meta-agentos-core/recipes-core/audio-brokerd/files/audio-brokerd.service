@@ -8,11 +8,13 @@ Type=dbus
 BusName=org.agentos.AudioBrokerd
 ExecStart=/usr/bin/audio-brokerd
 User=_audio-broker
+SupplementaryGroups=audio
 Restart=on-failure
 RestartSec=5
 StartLimitBurst=3
 StartLimitIntervalSec=30
 
+# Sandboxing — needs audio device access
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

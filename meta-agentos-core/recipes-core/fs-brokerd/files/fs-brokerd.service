@@ -13,6 +13,7 @@ RestartSec=5
 StartLimitBurst=3
 StartLimitIntervalSec=30
 
+# Sandboxing — needs write access to agent data directory
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
@@ -22,6 +23,9 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 SystemCallFilter=@system-service
+ReadWritePaths=/var/lib/agentos/data
+StateDirectory=agentos/data
+StateDirectoryMode=0750
 
 [Install]
 WantedBy=multi-user.target

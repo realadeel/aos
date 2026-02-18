@@ -1,7 +1,8 @@
 [Unit]
 Description=AgentOS Network Egress Broker
-After=dbus.service
+After=dbus.service network-online.target
 Wants=dbus.service
+Requires=network-online.target
 
 [Service]
 Type=dbus
@@ -13,6 +14,7 @@ RestartSec=5
 StartLimitBurst=3
 StartLimitIntervalSec=30
 
+# Sandboxing — this is the ONLY service with network egress
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
