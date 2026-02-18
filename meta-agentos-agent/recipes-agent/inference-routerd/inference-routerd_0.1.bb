@@ -36,9 +36,9 @@ do_install() {
     install -d ${D}${sysconfdir}/dbus-1/system.d
     install -m 0644 ${WORKDIR}/org.agentos.InferenceRouterd.conf ${D}${sysconfdir}/dbus-1/system.d/
 
-    # Install default inference config
+    # Install default inference config — readable by service user
     install -d ${D}${sysconfdir}/agentos
-    install -m 0640 ${WORKDIR}/inference.conf ${D}${sysconfdir}/agentos/inference.conf
+    install -m 0644 ${WORKDIR}/inference.conf ${D}${sysconfdir}/agentos/inference.conf
 }
 
 FILES:${PN} += " \
