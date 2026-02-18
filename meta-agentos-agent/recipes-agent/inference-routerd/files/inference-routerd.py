@@ -49,7 +49,7 @@ DEFAULT_CONFIG = {
     'cloud': {
         'provider': 'anthropic',
         'api_key': '',
-        'model': 'claude-sonnet-4-20250514',
+        'model': 'claude-haiku-4-5-20251001',
         'endpoint': 'https://api.anthropic.com/v1/messages',
         'max_tokens': 1024,
         'api_version': '2023-06-01',
