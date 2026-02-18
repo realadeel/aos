@@ -39,7 +39,9 @@ class ModelStore:
     def _ensure_dirs(self):
         """Create model storage directory if needed."""
         try:
-            os.makedirs(self.models_dir, exist_ok=True)
+            os.makedirs(self.models_dir, mode=0o755, exist_ok=True)
+            # Ensure world-readable so inference-routerd can access model files
+            os.chmod(self.models_dir, 0o755)
         except OSError as e:
             logger.error('cannot create models dir %s: %s',
                          self.models_dir, e)
@@ -159,8 +161,65 @@ class ModelManagerService(dbus.service.Object):
         self._bus_name = dbus.service.BusName(self.IFACE, bus)
         super().__init__(self._bus_name, '/org/agentos/ModelManagerd')
         self._store = ModelStore()
+
+        # Auto-register models from model.json files on disk
+        self._auto_register_models()
+
         logger.info('registered on D-Bus (%d models)',
                      len(self._store.models))
+
+    def _auto_register_models(self):
+        """Scan model directories for model.json and auto-register.
+
+        Looks for /var/lib/agentos/models/*/model.json files installed
+        by model recipes (whisper-model, piper-voice, llama-model, etc.)
+        and registers any that aren't already in the manifest.
+
+        Also prunes stale manifest entries whose model.json no longer
+        exists on disk (e.g., model directory was removed/renamed).
+        """
+        models_dir = self._store.models_dir
+        if not os.path.isdir(models_dir):
+            return
+
+        # Phase 1: Discover models on disk
+        disk_model_ids = set()
+        registered = 0
+        for entry in os.listdir(models_dir):
+            model_dir = os.path.join(models_dir, entry)
+            if not os.path.isdir(model_dir):
+                continue
+
+            model_json = os.path.join(model_dir, 'model.json')
+            if not os.path.exists(model_json):
+                continue
+
+            try:
+                with open(model_json, 'r') as f:
+                    info = json.load(f)
+
+                model_id = info.get('name', entry)
+                disk_model_ids.add(model_id)
+
+                # Skip if already registered
+                if model_id in self._store.models:
+                    continue
+
+                self._store.register_model(model_id, info)
+                registered += 1
+                logger.info('auto-registered model: %s', model_id)
+            except Exception as e:
+                logger.warning('cannot load %s: %s', model_json, e)
+
+        if registered > 0:
+            logger.info('auto-registered %d new models', registered)
+
+        # Phase 2: Prune stale entries not found on disk
+        stale_ids = [mid for mid in self._store.models
+                     if mid not in disk_model_ids]
+        for mid in stale_ids:
+            self._store.unregister_model(mid)
+            logger.info('pruned stale model: %s (no longer on disk)', mid)
 
     def _emit_audit(self, event_type, data):
         """Log an audit event to the auditor."""

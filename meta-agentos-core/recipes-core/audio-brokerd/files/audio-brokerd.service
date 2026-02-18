@@ -1,7 +1,7 @@
 [Unit]
 Description=AgentOS Audio and Bluetooth Broker
-After=dbus.service
-Wants=dbus.service
+After=dbus.service bluetooth.service bluealsa.service
+Wants=dbus.service bluetooth.service bluealsa.service
 
 [Service]
 Type=dbus
@@ -9,10 +9,15 @@ BusName=org.agentos.AudioBrokerd
 ExecStart=/usr/bin/audio-brokerd
 User=_audio-broker
 SupplementaryGroups=audio
+AmbientCapabilities=CAP_NET_ADMIN
 Restart=on-failure
 RestartSec=5
 StartLimitBurst=3
 StartLimitIntervalSec=30
+
+# Runtime directory for Unix audio sockets
+RuntimeDirectory=agentos/audio
+RuntimeDirectoryMode=0770
 
 # Sandboxing — needs audio device access
 ProtectSystem=strict

@@ -49,6 +49,30 @@
       "action": "allow"
     },
     {
+      "name": "allow-audio-capture",
+      "match": {
+        "principal": "agent:*",
+        "capability": "audio.capture"
+      },
+      "action": "allow"
+    },
+    {
+      "name": "allow-audio-playback",
+      "match": {
+        "principal": "agent:*",
+        "capability": "audio.playback"
+      },
+      "action": "allow"
+    },
+    {
+      "name": "allow-audio-device",
+      "match": {
+        "principal": "agent:*",
+        "capability": "audio.device"
+      },
+      "action": "allow"
+    },
+    {
       "name": "deny-secret-data-to-cloud",
       "match": {
         "privacy_class": "secret",

@@ -1,0 +1,14 @@
+{
+    "name": "whisper-tiny-en",
+    "description": "Whisper tiny.en - fast English speech recognition",
+    "capabilities": ["asr"],
+    "backend": "whisper.cpp",
+    "model_path": "/var/lib/agentos/models/whisper-tiny-en/ggml-tiny.en.bin",
+    "priority": 5,
+    "language": "en",
+    "parameters": {
+        "threads": 4,
+        "language": "en",
+        "translate": false
+    }
+}

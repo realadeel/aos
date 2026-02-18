@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.VoicePipelined
+Exec=/usr/bin/voice-pipelined
+User=_voice-pipeline
+SystemdService=voice-pipelined.service
