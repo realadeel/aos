@@ -14,7 +14,7 @@ S = "${WORKDIR}/git"
 
 inherit autotools pkgconfig systemd
 
-DEPENDS = "alsa-lib bluez5 glib-2.0 sbc dbus"
+DEPENDS = "alsa-lib bluez5 glib-2.0 glib-2.0-native sbc dbus"
 
 EXTRA_OECONF = " \
     --enable-systemd \

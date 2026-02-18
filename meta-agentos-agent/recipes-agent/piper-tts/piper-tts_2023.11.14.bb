@@ -25,13 +25,15 @@ do_install() {
     install -d ${D}${bindir}
     install -m 0755 ${S}/piper ${D}${bindir}/piper
 
-    # Piper shared libraries
-    install -d ${D}${libdir}
-    for lib in ${S}/lib/*.so*; do
-        if [ -f "$lib" ]; then
-            install -m 0644 "$lib" ${D}${libdir}/
-        fi
-    done
+    # Piper shared libraries — only create libdir if libs exist
+    if [ -d "${S}/lib" ] && ls ${S}/lib/*.so* >/dev/null 2>&1; then
+        install -d ${D}${libdir}
+        for lib in ${S}/lib/*.so*; do
+            if [ -f "$lib" ]; then
+                install -m 0755 "$lib" ${D}${libdir}/
+            fi
+        done
+    fi
 
     # espeak-ng data bundled with piper
     if [ -d "${S}/espeak-ng-data" ]; then

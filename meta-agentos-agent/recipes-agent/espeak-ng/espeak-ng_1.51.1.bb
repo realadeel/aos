@@ -11,6 +11,11 @@ S = "${WORKDIR}/git"
 
 inherit autotools pkgconfig
 
+# automake requires these GNU standard files to exist
+do_configure:prepend() {
+    touch ${S}/AUTHORS ${S}/NEWS
+}
+
 # No pcaudiolib needed — we only use espeak-ng as a phonemizer for piper,
 # not for direct audio output
 DEPENDS = ""
