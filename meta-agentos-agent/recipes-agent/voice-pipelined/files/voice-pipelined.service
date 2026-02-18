@@ -14,8 +14,12 @@ RestartSec=5
 StartLimitBurst=3
 StartLimitIntervalSec=30
 
-# Needs access to audio sockets and temp utterance dir
-ReadWritePaths=/run/agentos/audio /run/agentos/utterances
+# Create /run/agentos/utterances at service start (tmpfs, auto-cleaned)
+RuntimeDirectory=agentos/utterances
+RuntimeDirectoryMode=0755
+
+# Needs access to audio sockets
+ReadWritePaths=/run/agentos/audio
 
 # Sandboxing
 ProtectSystem=strict
