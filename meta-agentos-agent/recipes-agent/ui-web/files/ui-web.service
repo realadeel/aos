@@ -1,8 +1,7 @@
 [Unit]
 Description=AgentOS Web Control Plane
-After=dbus.service agentd.service
-Requires=agentd.service
-Wants=dbus.service
+After=dbus.service
+Wants=dbus.service agentd.service taskd.service sys-monitord.service
 
 [Service]
 Type=dbus

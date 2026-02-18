@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AgentOS</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <header>
+        <h1>AgentOS</h1>
+        <nav id="nav">
+            <button class="tab active" data-page="system">System</button>
+            <button class="tab" data-page="chat">Chat</button>
+            <button class="tab" data-page="tasks">Tasks</button>
+            <button class="tab" data-page="inference">Inference</button>
+            <button class="tab" data-page="policies">Policies</button>
+            <button class="tab" data-page="audit">Audit</button>
+        </nav>
+    </header>
+    <main id="main">
+        <div class="loading"><span class="spinner"></span> Loading...</div>
+    </main>
+    <script src="/app.js"></script>
+</body>
+</html>
