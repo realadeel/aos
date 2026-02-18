@@ -5,7 +5,7 @@ LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=96e12cb48756157e90417f4f3c4edd1c"
 
 SRC_URI = "git://github.com/ggerganov/llama.cpp.git;branch=master;protocol=https"
-SRCREV = "${PV}"
+SRCREV = "68ff663a04ed92044a9937bcae353e9d9733f9cd"
 
 S = "${WORKDIR}/git"
 

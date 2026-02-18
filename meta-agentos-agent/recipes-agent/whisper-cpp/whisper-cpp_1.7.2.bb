@@ -5,7 +5,7 @@ LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=96e12cb48756157e90417f4f3c4edd1c"
 
 SRC_URI = "git://github.com/ggerganov/whisper.cpp.git;branch=master;protocol=https"
-SRCREV = "v${PV}"
+SRCREV = "6266a9f9e56a5b925e9892acf650f3eb1245814d"
 
 S = "${WORKDIR}/git"
 

@@ -8,7 +8,7 @@ SRC_URI = "git://github.com/Arkq/bluez-alsa.git;branch=master;protocol=https \
            file://bluealsa.service \
            file://asound.conf \
 "
-SRCREV = "v4.1.1"
+SRCREV = "f7e6ee596917deb1a3fd2715398cff19203f30af"
 
 S = "${WORKDIR}/git"
 

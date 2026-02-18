@@ -5,7 +5,7 @@ LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://PKG-INFO;md5=6c7524fc6e33e10d7e4e432ea4261e92"
 
 SRC_URI = "https://files.pythonhosted.org/packages/source/w/webrtcvad/webrtcvad-${PV}.tar.gz"
-SRC_URI[sha256sum] = "f1bed2fb05c57151e0189c4157312d25c3eebe04b2220015e0c049e51feed025"
+SRC_URI[sha256sum] = "f1bed2fb25b63fb7b1a55d64090c993c9c9167b28485ae0bcdd81cf6ede96aea"
 
 inherit setuptools3
 

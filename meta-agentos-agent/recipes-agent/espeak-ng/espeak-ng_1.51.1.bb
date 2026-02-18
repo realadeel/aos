@@ -4,7 +4,7 @@ HOMEPAGE = "https://github.com/espeak-ng/espeak-ng"
 LICENSE = "GPL-3.0-only"
 LIC_FILES_CHKSUM = "file://COPYING;md5=d32239bcb673463ab874e80d47fae504"
 
-SRC_URI = "git://github.com/espeak-ng/espeak-ng.git;branch=master;protocol=https"
+SRC_URI = "git://github.com/espeak-ng/espeak-ng.git;protocol=https;nobranch=1"
 SRCREV = "34762a2b9621d3643e67a00642984c21f0626bdc"
 
 S = "${WORKDIR}/git"
