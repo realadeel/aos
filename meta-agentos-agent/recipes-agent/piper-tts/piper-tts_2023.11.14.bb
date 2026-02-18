@@ -19,7 +19,8 @@ S = "${WORKDIR}/piper"
 do_configure[noexec] = "1"
 do_compile[noexec] = "1"
 
-INSANE_SKIP:${PN} = "already-stripped ldflags file-rdeps"
+INSANE_SKIP:${PN} = "already-stripped ldflags file-rdeps dev-so"
+INSANE_SKIP:${PN}-dev = "dev-elf"
 
 do_install() {
     # Main binaries
