@@ -205,7 +205,7 @@ class InferenceRouterService(dbus.service.Object):
                 'thermal_max_c': max_temp,
                 'available_ram_mb': memory.get('available_mb', 0),
                 'battery_percent': 100,  # Pi 5 has no battery
-                'network_state': network.get('wlan0_state', 'unknown'),
+                'network_up': network.get('network_up', True),
             }
         except Exception as e:
             logger.error('sys-monitord query failed: %s', e)
@@ -218,7 +218,7 @@ class InferenceRouterService(dbus.service.Object):
             'thermal_max_c': 80.0,
             'available_ram_mb': 128,
             'battery_percent': 10,
-            'network_state': 'unknown',
+            'network_up': True,  # assume up, let net-brokerd fail if not
         }
 
     # ── Model manager queries ─────────────────────────────────
@@ -267,7 +267,7 @@ class InferenceRouterService(dbus.service.Object):
         has_cloud_key = bool(cloud_cfg.get('api_key'))
 
         # Hard constraint: network needed for cloud
-        network_up = metrics['network_state'] in ('up', 'unknown')
+        network_up = metrics.get('network_up', True)
 
         # Circuit breaker check — also emit close event if it just closed
         if not self._circuit_breaker.is_open:

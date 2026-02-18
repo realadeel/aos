@@ -283,11 +283,34 @@ class SysMonitord(dbus.service.Object):
         return True  # keep timer alive
 
     def _poll_network(self):
-        """Read basic network state."""
+        """Read network state for all interfaces.
+
+        Checks /sys/class/net/*/operstate for all non-loopback interfaces.
+        Sets 'network_up' to True if ANY interface is 'up'.
+        Preserves 'wlan0_state' for backward compatibility.
+        """
         try:
             net_info = {}
-            operstate = read_file('/sys/class/net/wlan0/operstate')
-            net_info['wlan0_state'] = operstate or 'unknown'
+            any_up = False
+
+            # Check all network interfaces
+            net_dir = '/sys/class/net'
+            try:
+                ifaces = os.listdir(net_dir)
+            except OSError:
+                ifaces = []
+
+            for iface in ifaces:
+                if iface == 'lo':
+                    continue  # skip loopback
+                operstate = read_file(
+                    os.path.join(net_dir, iface, 'operstate'))
+                state = operstate or 'unknown'
+                net_info['%s_state' % iface] = state
+                if state == 'up':
+                    any_up = True
+
+            net_info['network_up'] = any_up
 
             # Try to read wireless signal strength
             wireless = read_file('/proc/net/wireless')
@@ -364,7 +387,8 @@ class SysMonitord(dbus.service.Object):
     def GetNetwork(self):
         """Return network link state as JSON.
 
-        Returns JSON: {"wlan0_state": "up", "wlan0_signal_dbm": -45}
+        Returns JSON: {"network_up": true, "eth0_state": "up",
+                        "wlan0_state": "down", "wlan0_signal_dbm": -45}
         """
         self._poll_network()  # refresh on demand
         return json.dumps(self._network)
