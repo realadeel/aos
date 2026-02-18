@@ -11,12 +11,15 @@ S = "${WORKDIR}/git"
 
 inherit autotools pkgconfig
 
-DEPENDS = "pcaudiolib"
+# No pcaudiolib needed — we only use espeak-ng as a phonemizer for piper,
+# not for direct audio output
+DEPENDS = ""
 
 EXTRA_OECONF = " \
     --without-async \
     --without-mbrola \
     --without-sonic \
+    --without-pcaudiolib \
 "
 
 # espeak-ng needs its data files
