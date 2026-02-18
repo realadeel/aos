@@ -298,6 +298,30 @@ class BrokerDispatchService(dbus.service.Object):
                     'body': str(resp),
                 }
 
+            elif capability == 'audio.capture':
+                socket_path = action.get('socket_path', '')
+                success, error = iface.StartCapture(socket_path)
+                return {'success': bool(success), 'error': str(error)}
+
+            elif capability == 'audio.capture.stop':
+                success = iface.StopCapture()
+                return {'success': bool(success)}
+
+            elif capability == 'audio.playback':
+                socket_path = action.get('socket_path', '')
+                success, error = iface.StartPlayback(socket_path)
+                return {'success': bool(success), 'error': str(error)}
+
+            elif capability == 'audio.playback.stop':
+                success = iface.StopPlayback()
+                return {'success': bool(success)}
+
+            elif capability == 'audio.device':
+                device_name = action.get('device', 'default')
+                direction = action.get('direction', 'both')
+                success, error = iface.SetAudioDevice(device_name, direction)
+                return {'success': bool(success), 'error': str(error)}
+
             elif capability.startswith('audio.'):
                 state_json = iface.GetAudioState()
                 return json.loads(str(state_json))

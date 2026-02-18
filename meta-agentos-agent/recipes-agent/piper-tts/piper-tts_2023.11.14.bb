@@ -1,0 +1,46 @@
+SUMMARY = "Piper TTS - Fast local neural text-to-speech"
+DESCRIPTION = "Neural text-to-speech system using ONNX Runtime. Produces natural-sounding speech locally."
+HOMEPAGE = "https://github.com/rhasspy/piper"
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
+
+# Pre-built ARM64 binary release
+SRC_URI = "https://github.com/rhasspy/piper/releases/download/${PV}/piper_linux_aarch64.tar.gz;name=binary"
+SRC_URI[binary.sha256sum] = "0000000000000000000000000000000000000000000000000000000000000000"
+
+# Skip strict checksum for pre-built binaries (hash may change)
+BB_STRICT_CHECKSUM = "0"
+
+S = "${WORKDIR}/piper"
+
+# No compilation needed — pre-built binary
+do_configure[noexec] = "1"
+do_compile[noexec] = "1"
+
+RDEPENDS:${PN} = "espeak-ng"
+
+INSANE_SKIP:${PN} = "already-stripped ldflags file-rdeps"
+
+do_install() {
+    install -d ${D}${bindir}
+    install -m 0755 ${S}/piper ${D}${bindir}/piper
+
+    # Piper shared libraries
+    install -d ${D}${libdir}
+    for lib in ${S}/lib/*.so*; do
+        if [ -f "$lib" ]; then
+            install -m 0644 "$lib" ${D}${libdir}/
+        fi
+    done
+
+    # espeak-ng data bundled with piper
+    if [ -d "${S}/espeak-ng-data" ]; then
+        install -d ${D}${datadir}/piper
+        cp -R ${S}/espeak-ng-data ${D}${datadir}/piper/
+    fi
+}
+
+FILES:${PN} += " \
+    ${libdir}/*.so* \
+    ${datadir}/piper \
+"

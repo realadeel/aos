@@ -21,7 +21,19 @@ USERADD_PARAM:${PN} = "-r -s /bin/false -d /nonexistent _inference-router"
 SYSTEMD_SERVICE:${PN} = "inference-routerd.service"
 SYSTEMD_AUTO_ENABLE = "enable"
 
-RDEPENDS:${PN} = "python3 python3-dbus python3-pygobject python3-json net-brokerd sys-monitord model-managerd"
+RDEPENDS:${PN} = " \
+    python3 \
+    python3-dbus \
+    python3-pygobject \
+    python3-json \
+    net-brokerd \
+    sys-monitord \
+    model-managerd \
+    whisper-cpp \
+    piper-tts \
+    espeak-ng \
+    llama-cpp \
+"
 
 do_install() {
     install -d ${D}${bindir}

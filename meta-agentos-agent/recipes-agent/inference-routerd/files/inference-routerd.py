@@ -22,6 +22,8 @@ import dbus.mainloop.glib
 from gi.repository import GLib
 import json
 import os
+import subprocess
+import tempfile
 import time
 import logging
 
@@ -464,8 +466,11 @@ class InferenceRouterService(dbus.service.Object):
     def _do_local_inference(self, request_type, prompt, opts):
         """Execute local inference using installed model.
 
-        Queries model-managerd for the best model. Actual local backends
-        (llama.cpp, whisper.cpp) will be wired when available.
+        Queries model-managerd for the best model, dispatches to the
+        appropriate backend based on model_info['backend']:
+          - 'llama.cpp' → llama-cli subprocess
+          - 'whisper.cpp' → whisper-cli subprocess
+          - 'piper' → piper subprocess
         """
         model_info = self._get_best_local_model(request_type)
         if model_info is None:
@@ -477,15 +482,272 @@ class InferenceRouterService(dbus.service.Object):
                 'note': 'Register a model via model-managerd',
             }
 
-        # TODO: dispatch to actual local backend based on
-        # model_info['backend'] (e.g., 'llama.cpp', 'whisper.cpp')
+        backend_type = model_info.get('backend', '')
+        model_name = model_info.get('name', model_info.get('model_id', ''))
+
+        start_time = time.monotonic()
+
+        try:
+            if request_type == 'llm' and backend_type == 'llama.cpp':
+                result = self._run_llama_cpp(model_info, prompt, opts)
+            elif request_type == 'asr' and backend_type == 'whisper.cpp':
+                result = self._run_whisper_cpp(model_info, prompt, opts)
+            elif request_type == 'tts' and backend_type == 'piper':
+                result = self._run_piper(model_info, prompt, opts)
+            else:
+                return {
+                    'backend': 'local',
+                    'status': 'error',
+                    'error': 'unsupported backend: %s for %s' % (
+                        backend_type, request_type),
+                    'response': '',
+                    'model': model_name,
+                }
+
+            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            result['latency_ms'] = elapsed_ms
+            result['model'] = model_name
+            return result
+
+        except Exception as e:
+            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            logger.error('local inference error (%s/%s): %s',
+                         request_type, backend_type, e)
+            return {
+                'backend': 'local',
+                'status': 'error',
+                'error': str(e),
+                'response': '',
+                'model': model_name,
+                'latency_ms': elapsed_ms,
+            }
+
+    def _run_llama_cpp(self, model_info, prompt, opts):
+        """Run llama.cpp CLI for local LLM inference."""
+        model_path = model_info.get('model_path', '')
+        if not model_path or not os.path.exists(model_path):
+            return {
+                'backend': 'local',
+                'status': 'error',
+                'error': 'model file not found: %s' % model_path,
+                'response': '',
+            }
+
+        params = model_info.get('parameters', {})
+        threads = params.get('threads', 4)
+        ctx_size = params.get('context_size', 2048)
+        temp = params.get('temperature', 0.7)
+        top_p = params.get('top_p', 0.9)
+        repeat_penalty = params.get('repeat_penalty', 1.1)
+        max_tokens = opts.get('max_tokens', 512)
+
+        # Build llama-cli command
+        cmd = [
+            'llama-cli',
+            '-m', model_path,
+            '-p', prompt,
+            '-n', str(max_tokens),
+            '-t', str(threads),
+            '-c', str(ctx_size),
+            '--temp', str(temp),
+            '--top-p', str(top_p),
+            '--repeat-penalty', str(repeat_penalty),
+            '--no-display-prompt',
+        ]
+
+        timeout = opts.get('timeout', 120)
+        logger.info('llama.cpp: %s, %d tokens', model_path, max_tokens)
+
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True,
+            timeout=timeout)
+
+        if proc.returncode != 0:
+            error_msg = proc.stderr.strip()[:500] if proc.stderr else \
+                'exit code %d' % proc.returncode
+            return {
+                'backend': 'local',
+                'status': 'error',
+                'error': error_msg,
+                'response': '',
+            }
+
+        response = proc.stdout.strip()
         return {
             'backend': 'local',
-            'status': 'error',
-            'error': 'local inference runtime not yet available',
-            'response': '',
-            'model': model_info.get('name', model_info.get('model_id', '')),
-            'note': 'Model registered but no local runtime wired yet',
+            'status': 'ok',
+            'response': response,
+        }
+
+    def _run_whisper_cpp(self, model_info, audio_path, opts):
+        """Run whisper.cpp CLI for local ASR (speech-to-text).
+
+        Args:
+            model_info: model dict from model-managerd
+            audio_path: path to raw PCM or WAV audio file
+            opts: {language, threads, ...}
+        """
+        model_path = model_info.get('model_path', '')
+        if not model_path or not os.path.exists(model_path):
+            return {
+                'backend': 'local',
+                'status': 'error',
+                'error': 'model file not found: %s' % model_path,
+                'response': '',
+            }
+
+        if not audio_path or not os.path.exists(audio_path):
+            return {
+                'backend': 'local',
+                'status': 'error',
+                'error': 'audio file not found: %s' % audio_path,
+                'response': '',
+            }
+
+        params = model_info.get('parameters', {})
+        threads = opts.get('threads', params.get('threads', 4))
+        language = opts.get('language', params.get('language', 'en'))
+
+        # Convert raw PCM to WAV if needed (whisper.cpp expects WAV)
+        input_file = audio_path
+        tmp_wav = None
+        if audio_path.endswith('.raw') or audio_path.endswith('.pcm'):
+            tmp_wav = audio_path + '.wav'
+            try:
+                subprocess.run([
+                    'ffmpeg', '-y', '-f', 's16le', '-ar', '16000', '-ac', '1',
+                    '-i', audio_path, tmp_wav,
+                ], capture_output=True, timeout=10)
+                input_file = tmp_wav
+            except FileNotFoundError:
+                # No ffmpeg — try sox
+                try:
+                    subprocess.run([
+                        'sox', '-r', '16000', '-b', '16', '-e', 'signed-integer',
+                        '-c', '1', '-t', 'raw', audio_path, tmp_wav,
+                    ], capture_output=True, timeout=10)
+                    input_file = tmp_wav
+                except FileNotFoundError:
+                    # Neither available — try passing raw anyway
+                    pass
+
+        # Build whisper-cli command
+        cmd = [
+            'whisper-cli',
+            '-m', model_path,
+            '-f', input_file,
+            '-t', str(threads),
+            '-l', language,
+            '--no-timestamps',
+            '--output-txt',
+        ]
+
+        logger.info('whisper.cpp: %s, lang=%s', model_path, language)
+
+        try:
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True,
+                timeout=opts.get('timeout', 60))
+
+            if proc.returncode != 0:
+                error_msg = proc.stderr.strip()[:500] if proc.stderr else \
+                    'exit code %d' % proc.returncode
+                return {
+                    'backend': 'local',
+                    'status': 'error',
+                    'error': error_msg,
+                    'response': '',
+                }
+
+            transcription = proc.stdout.strip()
+            return {
+                'backend': 'local',
+                'status': 'ok',
+                'response': transcription,
+            }
+        finally:
+            # Clean up temp wav
+            if tmp_wav and os.path.exists(tmp_wav):
+                try:
+                    os.unlink(tmp_wav)
+                except OSError:
+                    pass
+
+    def _run_piper(self, model_info, text, opts):
+        """Run Piper TTS for local text-to-speech.
+
+        Args:
+            model_info: model dict from model-managerd
+            text: text to synthesize
+            opts: {output_path, ...}
+
+        Returns result with 'output_path' pointing to the audio file.
+        """
+        model_path = model_info.get('model_path', '')
+        config_path = model_info.get('config_path', '')
+
+        if not model_path or not os.path.exists(model_path):
+            return {
+                'backend': 'local',
+                'status': 'error',
+                'error': 'model file not found: %s' % model_path,
+                'response': '',
+            }
+
+        # Output file
+        output_path = opts.get('output_path', '')
+        if not output_path:
+            fd, output_path = tempfile.mkstemp(
+                suffix='.raw', prefix='tts_',
+                dir='/tmp/agentos/utterances')
+            os.close(fd)
+
+        # Build piper command (reads text from stdin, writes audio to stdout)
+        cmd = [
+            'piper',
+            '--model', model_path,
+            '--output_raw',
+        ]
+        if config_path and os.path.exists(config_path):
+            cmd.extend(['--config', config_path])
+
+        logger.info('piper: %s, text=%d chars', model_path, len(text))
+
+        proc = subprocess.run(
+            cmd, input=text, capture_output=True, text=False,
+            timeout=opts.get('timeout', 60))
+
+        if proc.returncode != 0:
+            error_msg = proc.stderr.decode('utf-8', errors='replace').strip()[:500]
+            return {
+                'backend': 'local',
+                'status': 'error',
+                'error': error_msg or 'exit code %d' % proc.returncode,
+                'response': '',
+            }
+
+        # Write raw audio to output file
+        try:
+            with open(output_path, 'wb') as f:
+                f.write(proc.stdout)
+        except OSError as e:
+            return {
+                'backend': 'local',
+                'status': 'error',
+                'error': 'cannot write output: %s' % e,
+                'response': '',
+            }
+
+        audio_bytes = len(proc.stdout)
+        duration_ms = int(audio_bytes / (16000 * 2) * 1000)  # 16kHz 16-bit mono
+
+        return {
+            'backend': 'local',
+            'status': 'ok',
+            'response': output_path,
+            'output_path': output_path,
+            'audio_bytes': audio_bytes,
+            'duration_ms': duration_ms,
         }
 
     # ── D-Bus Methods ────────────────────────────────────────

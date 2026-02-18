@@ -1,0 +1,32 @@
+[Unit]
+Description=AgentOS Voice Pipeline Orchestrator
+After=dbus.service audio-brokerd.service
+Wants=dbus.service audio-brokerd.service
+
+[Service]
+Type=dbus
+BusName=org.agentos.VoicePipelined
+ExecStart=/usr/bin/voice-pipelined
+User=_voice-pipeline
+SupplementaryGroups=audio
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=3
+StartLimitIntervalSec=30
+
+# Needs access to audio sockets and temp utterance dir
+ReadWritePaths=/run/agentos/audio /tmp/agentos/utterances
+
+# Sandboxing
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=no
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

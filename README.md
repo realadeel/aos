@@ -8,12 +8,18 @@ Agents are first-class OS workloads. The OS provides structured, auditable, capa
 
 ```
 ui-web → agentd → broker-dispatchd → policy-engine
-                                    → audio-brokerd
+                                    → audio-brokerd (ALSA, BLE)
                                     → fs-brokerd
                                     → net-brokerd
                → inference-routerd  → net-brokerd (→ Anthropic API)
+                                    → whisper.cpp (ASR)
+                                    → piper (TTS)
+                                    → llama.cpp (local LLM)
                                     → sys-monitord
                                     → model-managerd
+         → voice-pipelined → audio-brokerd (capture/playback)
+                           → inference-routerd (ASR, TTS)
+                           → agentd (LLM)
          → taskd
 auditor (receives events from all services)
 ```
@@ -22,20 +28,29 @@ All IPC via D-Bus (control) + Unix domain sockets (streaming). Every service run
 
 ## Current Status
 
-**Phases 0–5 complete.** 12 services running on Pi 5 with real implementations:
+**Phases 0–6 complete.** 13 services running on Pi 5 with real implementations:
 
 - **sys-monitord** — live CPU/RAM/thermal/disk/network metrics from `/proc` and `/sys`, emits audit events on threshold crossings
 - **policy-engine** — evaluates capability requests against declarative JSON rules, deny-by-default, first-match-wins
 - **auditor** — append-only JSON lines audit log at `/var/log/agentos/audit.log` with rotation and in-memory ring buffer
-- **broker-dispatchd** — routes capability requests through policy → broker → audit, handles user consent flow
+- **broker-dispatchd** — routes capability requests through policy → broker → audit, handles user consent flow, audio capture/playback routing
 - **fs-brokerd** — scoped filesystem access with path traversal protection
 - **net-brokerd** — HTTP egress proxy with per-host tracking, emits `network.egress` audit events
-- **audio-brokerd** — audio device state and volume control (ALSA, graceful fallback)
-- **inference-routerd** — routes inference to cloud (Anthropic Claude) via net-brokerd, queries model-managerd for local models, circuit breaker on cloud failures, config from `/etc/agentos/inference.conf`
-- **model-managerd** — local model inventory with manifest persistence, capability queries for inference routing
+- **audio-brokerd** — ALSA streaming capture/playback via Unix sockets, BLE audio via BlueZ/bluez-alsa, device management (USB/onboard/BLE), volume control, auto-reconnect
+- **inference-routerd** — routes inference to cloud (Anthropic Claude) or local backends (whisper.cpp ASR, piper TTS, llama.cpp LLM), circuit breaker, modular backend dispatch via model-managerd
+- **model-managerd** — local model inventory with auto-registration from model.json, manifest persistence, capability queries for inference routing
 - **agentd** — full agent runtime: multi-turn conversations, session management, tool use loop (fs, network, system status) via broker-dispatchd, audit events per Appendix B
 - **taskd** — task supervisor: create/list/cancel/pause/resume, oneshot/scheduled/agent task types, retry with exponential backoff
+- **voice-pipelined** — full voice pipeline: capture → AEC → NS → VAD → ASR → LLM → TTS → playback, push-to-talk and continuous listening modes, session-based conversations, latency tracking
 - **ui-web** — stub (real implementation in Phase 7)
+
+### Voice & Inference Stack
+- **whisper.cpp** — local ASR (speech-to-text), NEON-optimized for ARM64
+- **piper** — local TTS (text-to-speech), neural voices
+- **llama.cpp** — local LLM (TinyLlama 1.1B), offline-capable
+- **SpeexDSP** — echo cancellation and noise suppression
+- **WebRTC VAD** — voice activity detection with utterance boundary detection
+- **BlueZ + bluez-alsa** — Bluetooth audio without PipeWire
 
 ## Phases
 
@@ -51,7 +66,7 @@ All IPC via D-Bus (control) + Unix domain sockets (streaming). Every service run
   *The router picks the right backend based on CPU, thermal, RAM, and network state.*
 - **Phase 5** — Real cloud LLM (Anthropic Claude), agentd agent runtime, taskd, model-managerd ✅
   *You talk to it and it thinks, uses tools, and runs background tasks.*
-- **Phase 6** — Voice pipeline (capture → AEC → VAD → ASR → TTS → playback)
+- **Phase 6** — Voice pipeline (capture → AEC → VAD → ASR → TTS → playback) ✅
   *You talk to it and it talks back.*
 - **Phase 7** — ui-web control plane (chat, tasks, permissions, system status)
   *You open a browser and control everything from your phone.*
@@ -91,11 +106,11 @@ bzcat ~/agentos/build/tmp/deploy/images/raspberrypi5/agentos-image-minimal-raspb
 ```bash
 ssh root@192.168.1.44
 
-# 1. All 12 services running
-systemctl list-units --type=service | grep -E 'monitord|auditor|policy|brokerd|dispatchd|agentd|inference|taskd|model-manager|ui-web'
+# 1. All 13 services running
+systemctl list-units --type=service | grep -E 'monitord|auditor|policy|brokerd|dispatchd|agentd|inference|taskd|model-manager|voice-pipeline|ui-web'
 
 # 2. Health checks
-for svc in SysMonitord Auditor PolicyEngine AudioBrokerd FsBrokerd NetBrokerd BrokerDispatchd InferenceRouterd ModelManagerd Agentd Taskd; do
+for svc in SysMonitord Auditor PolicyEngine AudioBrokerd FsBrokerd NetBrokerd BrokerDispatchd InferenceRouterd ModelManagerd Agentd Taskd VoicePipelined; do
   echo -n "$svc: "
   busctl call org.agentos.$svc /org/agentos/$svc org.agentos.$svc Health
 done
@@ -107,12 +122,25 @@ busctl call org.agentos.InferenceRouterd /org/agentos/InferenceRouterd org.agent
 # 4. Chat with the agent (real LLM)
 busctl call org.agentos.Agentd /org/agentos/Agentd org.agentos.Agentd Chat ss "" "Hello, what can you do?"
 
-# 5. Continue a conversation (use the session_id from above)
-busctl call org.agentos.Agentd /org/agentos/Agentd org.agentos.Agentd Chat ss "SESSION_ID" "Check the system status"
+# 5. Voice pipeline: push-to-talk
+busctl call org.agentos.VoicePipelined /org/agentos/VoicePipelined org.agentos.VoicePipelined PushToTalk
+# (speak into mic)
+busctl call org.agentos.VoicePipelined /org/agentos/VoicePipelined org.agentos.VoicePipelined Release
+# (hear response through speaker)
 
-# 6. Create a background task
-busctl call org.agentos.Taskd /org/agentos/Taskd org.agentos.Taskd CreateTask sss "greeting" "agent" '{"prompt":"Say hello in 3 languages"}'
+# 6. Check voice pipeline stats
+busctl call org.agentos.VoicePipelined /org/agentos/VoicePipelined org.agentos.VoicePipelined GetStats
 
-# 7. Check audit log
+# 7. List audio devices
+busctl call org.agentos.AudioBrokerd /org/agentos/AudioBrokerd org.agentos.AudioBrokerd ListDevices
+
+# 8. BLE: scan and connect headset
+busctl call org.agentos.AudioBrokerd /org/agentos/AudioBrokerd org.agentos.AudioBrokerd ScanBLE i 10
+busctl call org.agentos.AudioBrokerd /org/agentos/AudioBrokerd org.agentos.AudioBrokerd ConnectBLE s "/org/bluez/hci0/dev_XX_XX_XX_XX_XX_XX"
+
+# 9. Check installed models
+busctl call org.agentos.ModelManagerd /org/agentos/ModelManagerd org.agentos.ModelManagerd ListModels
+
+# 10. Check audit log
 busctl call org.agentos.Auditor /org/agentos/Auditor org.agentos.Auditor Query ssi "" "" 10
 ```

@@ -1,0 +1,25 @@
+SUMMARY = "eSpeak NG - Open source speech synthesizer"
+DESCRIPTION = "Text-to-speech engine supporting many languages. Used as phonemizer for Piper TTS."
+HOMEPAGE = "https://github.com/espeak-ng/espeak-ng"
+LICENSE = "GPL-3.0-only"
+LIC_FILES_CHKSUM = "file://COPYING;md5=d32239bcb673463ab874e80d47fae504"
+
+SRC_URI = "git://github.com/espeak-ng/espeak-ng.git;branch=master;protocol=https"
+SRCREV = "${PV}"
+
+S = "${WORKDIR}/git"
+
+inherit autotools pkgconfig
+
+DEPENDS = "pcaudiolib"
+
+EXTRA_OECONF = " \
+    --without-async \
+    --without-mbrola \
+    --without-sonic \
+"
+
+# espeak-ng needs its data files
+FILES:${PN} += " \
+    ${datadir}/espeak-ng-data \
+"

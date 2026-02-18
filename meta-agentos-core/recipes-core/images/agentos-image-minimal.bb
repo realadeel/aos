@@ -26,7 +26,20 @@ AGENTOS_AGENT_INSTALL = " \
     inference-routerd \
     model-managerd \
     taskd \
+    voice-pipelined \
     ui-web \
+"
+
+# Voice and inference backends
+AGENTOS_VOICE = " \
+    whisper-cpp \
+    whisper-model-tiny \
+    espeak-ng \
+    piper-tts \
+    piper-voice-en \
+    llama-cpp \
+    llama-model-tinyllama \
+    python3-webrtcvad \
 "
 
 # System dependencies needed by all services
@@ -36,7 +49,14 @@ AGENTOS_DEPS = " \
     python3-pygobject \
     python3-logging \
     python3-json \
+    python3-ctypes \
+    python3-threading \
     dbus \
+    alsa-utils \
+    alsa-lib \
+    bluez5 \
+    bluez-alsa \
+    speexdsp \
 "
 
 # Base system utilities (carried over from core-image-base)
@@ -51,6 +71,7 @@ AGENTOS_BASE = " \
 IMAGE_INSTALL += " \
     ${AGENTOS_CORE_INSTALL} \
     ${AGENTOS_AGENT_INSTALL} \
+    ${AGENTOS_VOICE} \
     ${AGENTOS_DEPS} \
     ${AGENTOS_BASE} \
 "
