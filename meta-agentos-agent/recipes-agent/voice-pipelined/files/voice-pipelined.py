@@ -61,7 +61,7 @@ STATE_SPEAKING = 'speaking'
 AUDIO_SOCKET_DIR = '/run/agentos/audio'
 CAPTURE_SOCKET = os.path.join(AUDIO_SOCKET_DIR, 'capture.sock')
 PLAYBACK_SOCKET = os.path.join(AUDIO_SOCKET_DIR, 'playback.sock')
-UTTERANCE_DIR = '/tmp/agentos/utterances'
+UTTERANCE_DIR = '/run/agentos/utterances'
 
 # Limits
 MAX_UTTERANCE_SECONDS = 30

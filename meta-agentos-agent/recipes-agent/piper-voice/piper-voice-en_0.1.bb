@@ -10,12 +10,9 @@ SRC_URI = " \
     file://model.json \
 "
 SRC_URI[model.sha256sum] = "a5a91abb7de0f104358a25aded480ddacf1ff0762886325886ec406a2e86aab3"
-SRC_URI[config.sha256sum] = "0000000000000000000000000000000000000000000000000000000000000000"
+SRC_URI[config.sha256sum] = "2250a9a605b8dc35a116717fadc5056695dd809e34a15d02f72a0f52d53d3ebb"
 
-# Skip strict checksum for config json (may change)
-BB_STRICT_CHECKSUM:pn-piper-voice-en = "0"
-
-# Skip strict checksum for model downloads
+# Skip strict checksum for model downloads from HuggingFace
 BB_STRICT_CHECKSUM = "0"
 
 S = "${WORKDIR}"

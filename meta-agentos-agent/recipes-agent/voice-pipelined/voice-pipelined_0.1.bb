@@ -50,8 +50,6 @@ do_install() {
     install -d ${D}${sysconfdir}/dbus-1/system.d
     install -m 0644 ${WORKDIR}/org.agentos.VoicePipelined.conf ${D}${sysconfdir}/dbus-1/system.d/
 
-    # Utterance temp directory
-    install -d ${D}/tmp/agentos/utterances
 }
 
 FILES:${PN} += " \
@@ -59,5 +57,4 @@ FILES:${PN} += " \
     ${datadir}/dbus-1/system-services/org.agentos.VoicePipelined.service \
     ${sysconfdir}/dbus-1/system.d/org.agentos.VoicePipelined.conf \
     ${libdir}/python3/agentos/audio_processor.py \
-    /tmp/agentos/utterances \
 "

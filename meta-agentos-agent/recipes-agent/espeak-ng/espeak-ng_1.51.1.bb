@@ -12,14 +12,17 @@ B = "${S}"
 
 inherit autotools pkgconfig
 
+BBCLASSEXTEND = "native"
+
 # automake requires these GNU standard files
 do_configure:prepend() {
     touch ${S}/AUTHORS ${S}/NEWS
     mkdir -p ${S}/dictsource
 }
 
-# No pcaudiolib needed — we only use espeak-ng as a phonemizer for piper
-DEPENDS = ""
+# espeak-ng-native provides a host-runnable binary for phoneme data generation
+DEPENDS = "espeak-ng-native"
+DEPENDS:class-native = ""
 
 # Add the real include path for espeak-ng headers. Do NOT add compat/
 # subdir — those compat headers shadow glibc system headers and break
@@ -42,6 +45,41 @@ do_compile:prepend() {
     fi
     if [ ! -e ${B}/espeak-ng-data ] && [ -d ${S}/espeak-ng-data ]; then
         ln -sf ${S}/espeak-ng-data ${B}/espeak-ng-data
+    fi
+}
+
+# Cross-compilation fix: the Makefile compiles the espeak-ng binary and then
+# immediately runs it to generate phoneme data (--compile-phonemes,
+# --compile-intonations). This fails because the aarch64 binary can't run on
+# x86_64. Fix: after autotools builds libraries/binary, replace the libtool
+# wrapper src/espeak-ng with one that calls the native-built binary, so
+# phoneme data generation uses the host-executable native version.
+#
+# The trick: we override do_compile to run make twice:
+# 1. Build just the library and binary (which fails at data generation)
+# 2. Swap in the native binary, then let make finish data generation
+do_compile:class-target() {
+    # Build the library and binary — ignore errors from data generation
+    # (it will fail trying to execute the aarch64 binary)
+    oe_runmake -k src/espeak-ng libespeak-ng.la || true
+
+    # Now replace the libtool wrapper script so it runs the native binary
+    # The Makefile invokes 'src/espeak-ng' which is a libtool wrapper
+    mv ${B}/src/espeak-ng ${B}/src/espeak-ng.target 2>/dev/null || true
+
+    cat > ${B}/src/espeak-ng <<EOF
+#!/bin/sh
+# Wrapper: run native espeak-ng for phoneme data compilation
+ESPEAK_DATA_PATH=${B} exec ${STAGING_BINDIR_NATIVE}/espeak-ng "\$@"
+EOF
+    chmod +x ${B}/src/espeak-ng
+
+    # Now run the full build — data generation will use the native binary
+    oe_runmake
+
+    # Restore the target binary for installation
+    if [ -f ${B}/src/espeak-ng.target ]; then
+        mv ${B}/src/espeak-ng.target ${B}/src/espeak-ng
     fi
 }
 

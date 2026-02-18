@@ -15,12 +15,12 @@ StartLimitBurst=3
 StartLimitIntervalSec=30
 
 # Needs access to audio sockets and temp utterance dir
-ReadWritePaths=/run/agentos/audio /tmp/agentos/utterances
+ReadWritePaths=/run/agentos/audio /run/agentos/utterances
 
 # Sandboxing
 ProtectSystem=strict
 ProtectHome=yes
-PrivateTmp=no
+PrivateTmp=yes
 NoNewPrivileges=yes
 RestrictSUIDSGID=yes
 ProtectKernelTunables=yes
