@@ -314,7 +314,7 @@ class AgentRuntime(dbus.service.Object):
         opts = {
             'system': SYSTEM_PROMPT,
             'messages': messages,
-            'max_tokens': 1024,
+            'max_tokens': 128,
         }
 
         # Use last user message as prompt string for logging

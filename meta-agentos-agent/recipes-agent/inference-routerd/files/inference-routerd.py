@@ -539,7 +539,7 @@ class InferenceRouterService(dbus.service.Object):
         temp = params.get('temperature', 0.7)
         top_p = params.get('top_p', 0.9)
         repeat_penalty = params.get('repeat_penalty', 1.1)
-        max_tokens = opts.get('max_tokens', 512)
+        max_tokens = opts.get('max_tokens', 64)
 
         # Build llama-cli command
         cmd = [
