@@ -46,6 +46,7 @@ class SysMonitord(dbus.service.Object):
 
     def __init__(self, bus):
         self._start_time = time.monotonic()
+        self._bus = bus
         self._bus_name = dbus.service.BusName(self.IFACE, bus)
         super().__init__(self._bus_name, '/org/agentos/SysMonitord')
 
@@ -79,6 +80,21 @@ class SysMonitord(dbus.service.Object):
 
         self._details = 'running'
         logger.info('registered on D-Bus, polling started')
+
+    # ── Audit ────────────────────────────────────────────────
+
+    def _emit_audit(self, event_type, data):
+        """Log an audit event to the auditor service."""
+        try:
+            proxy = self._bus.get_object('org.agentos.Auditor',
+                                         '/org/agentos/Auditor')
+            iface = dbus.Interface(proxy, 'org.agentos.Auditor')
+            event = dict(data)
+            event['event'] = event_type
+            event['source'] = 'sys-monitord'
+            iface.LogEvent(json.dumps(event))
+        except Exception as e:
+            logger.debug('audit emit failed (auditor may not be up): %s', e)
 
     # ── Polling ──────────────────────────────────────────────
 
@@ -162,6 +178,10 @@ class SysMonitord(dbus.service.Object):
                 logger.warning('CRITICAL: available memory %d MB < %d MB',
                                available_mb, MEMORY_CRITICAL_MB)
                 self.MemoryCritical(available_mb)
+                self._emit_audit('system.memory.critical', {
+                    'available_mb': available_mb,
+                    'threshold_mb': MEMORY_CRITICAL_MB,
+                })
         else:
             self._memory_critical_fired = False
 
@@ -219,6 +239,10 @@ class SysMonitord(dbus.service.Object):
                     self._thermal_critical_fired[type_str] = True
                     logger.warning('CRITICAL: %s at %.1f°C', type_str, temp_c)
                     self.ThermalCritical(type_str, temp_c)
+                    self._emit_audit('system.thermal.critical', {
+                        'zone': type_str,
+                        'temperature_c': temp_c,
+                    })
             else:
                 self._thermal_critical_fired[type_str] = False
 
