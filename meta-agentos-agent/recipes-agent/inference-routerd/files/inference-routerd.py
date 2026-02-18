@@ -557,6 +557,7 @@ class InferenceRouterService(dbus.service.Object):
             '--top-p', str(top_p),
             '--repeat-penalty', str(repeat_penalty),
             '--no-display-prompt',
+            '--no-conversation',
         ]
 
         timeout = opts.get('timeout', 120)
