@@ -52,5 +52,5 @@ do_install() {
     fi
 }
 
-INSANE_SKIP:${PN} = "dev-so"
+INSANE_SKIP:${PN} = "dev-so dev-elf dev-deps file-rdeps"
 FILES:${PN} += "${libdir}/*.so*"

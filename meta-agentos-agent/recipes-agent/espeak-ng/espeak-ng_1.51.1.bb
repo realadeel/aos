@@ -8,6 +8,8 @@ SRC_URI = "git://github.com/espeak-ng/espeak-ng.git;protocol=https;nobranch=1"
 SRCREV = "34762a2b9621d3643e67a00642984c21f0626bdc"
 
 S = "${WORKDIR}/git"
+# espeak-ng requires in-tree builds (dictsource/, src/include/ paths)
+B = "${S}"
 
 inherit autotools pkgconfig
 
