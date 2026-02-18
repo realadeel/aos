@@ -1,5 +1,5 @@
 SUMMARY = "AgentOS Inference Fabric Router"
-DESCRIPTION = "Routes inference requests across local and remote model backends"
+DESCRIPTION = "Routes inference requests across local and cloud model backends"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
@@ -8,6 +8,7 @@ SRC_URI = " \
     file://inference-routerd.service \
     file://org.agentos.InferenceRouterd.service \
     file://org.agentos.InferenceRouterd.conf \
+    file://inference.conf \
 "
 
 S = "${WORKDIR}"
@@ -20,7 +21,7 @@ USERADD_PARAM:${PN} = "-r -s /bin/false -d /nonexistent _inference-router"
 SYSTEMD_SERVICE:${PN} = "inference-routerd.service"
 SYSTEMD_AUTO_ENABLE = "enable"
 
-RDEPENDS:${PN} = "python3 python3-dbus python3-pygobject net-brokerd sys-monitord"
+RDEPENDS:${PN} = "python3 python3-dbus python3-pygobject python3-json net-brokerd sys-monitord model-managerd"
 
 do_install() {
     install -d ${D}${bindir}
@@ -34,10 +35,17 @@ do_install() {
 
     install -d ${D}${sysconfdir}/dbus-1/system.d
     install -m 0644 ${WORKDIR}/org.agentos.InferenceRouterd.conf ${D}${sysconfdir}/dbus-1/system.d/
+
+    # Install default inference config
+    install -d ${D}${sysconfdir}/agentos
+    install -m 0640 ${WORKDIR}/inference.conf ${D}${sysconfdir}/agentos/inference.conf
 }
 
 FILES:${PN} += " \
     ${systemd_system_unitdir}/inference-routerd.service \
     ${datadir}/dbus-1/system-services/org.agentos.InferenceRouterd.service \
     ${sysconfdir}/dbus-1/system.d/org.agentos.InferenceRouterd.conf \
+    ${sysconfdir}/agentos/inference.conf \
 "
+
+CONFFILES:${PN} = "${sysconfdir}/agentos/inference.conf"

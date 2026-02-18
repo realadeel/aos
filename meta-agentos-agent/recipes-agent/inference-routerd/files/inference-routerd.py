@@ -4,11 +4,16 @@
 Routes inference requests (LLM, ASR, TTS) to local or cloud backends
 based on policy, device state, and availability.
 
+Cloud backend: Anthropic Messages API (Claude).
+Local backend: via model-managerd inventory (when models installed).
+
 Routing decision factors (from spec §8.2):
   Hard: policy allows cloud? network available? local model installed?
   Soft: CPU load, thermal, battery, request size
 
 Circuit breaker: 5 cloud failures in 60s → 120s cooldown.
+
+Config: /etc/agentos/inference.conf (JSON)
 """
 
 import dbus
@@ -16,6 +21,7 @@ import dbus.service
 import dbus.mainloop.glib
 from gi.repository import GLib
 import json
+import os
 import time
 import logging
 
@@ -33,13 +39,55 @@ CB_FAILURE_THRESHOLD = 5
 CB_FAILURE_WINDOW_S = 60
 CB_COOLDOWN_S = 120
 
+# Config file path
+CONFIG_FILE = '/etc/agentos/inference.conf'
+
+# Default config
+DEFAULT_CONFIG = {
+    'cloud': {
+        'provider': 'anthropic',
+        'api_key': '',
+        'model': 'claude-sonnet-4-20250514',
+        'endpoint': 'https://api.anthropic.com/v1/messages',
+        'max_tokens': 1024,
+        'api_version': '2023-06-01',
+    },
+    'routing': {
+        'prefer_local': True,
+        'cloud_timeout': 30,
+    },
+}
+
+
+def load_config(path=CONFIG_FILE):
+    """Load inference config from disk, merging with defaults."""
+    config = {
+        'cloud': dict(DEFAULT_CONFIG['cloud']),
+        'routing': dict(DEFAULT_CONFIG['routing']),
+    }
+    if os.path.exists(path):
+        try:
+            with open(path, 'r') as f:
+                user_conf = json.load(f)
+            if 'cloud' in user_conf:
+                config['cloud'].update(user_conf['cloud'])
+            if 'routing' in user_conf:
+                config['routing'].update(user_conf['routing'])
+            logger.info('loaded config from %s', path)
+        except Exception as e:
+            logger.error('failed to load config %s: %s', path, e)
+    else:
+        logger.warning('no config at %s, cloud inference disabled', path)
+    return config
+
 
 class CircuitBreaker:
     """Circuit breaker for cloud inference failures."""
 
     def __init__(self):
-        self.failures = []  # timestamps of recent failures
-        self.open_until = 0  # timestamp when breaker closes
+        self.failures = []
+        self.open_until = 0
+        self._was_open = False
 
     @property
     def is_open(self):
@@ -47,18 +95,23 @@ class CircuitBreaker:
         now = time.monotonic()
         if now < self.open_until:
             return True
-        # Auto-close after cooldown
         if self.open_until > 0:
             self.open_until = 0
+            self._was_open = True  # flag for close event
             logger.info('circuit breaker closed')
+        return False
+
+    def check_just_closed(self):
+        """Check and clear the just-closed flag. Returns True once."""
+        if self._was_open:
+            self._was_open = False
+            return True
         return False
 
     def record_failure(self):
         """Record a cloud failure. Opens breaker if threshold exceeded."""
         now = time.monotonic()
         self.failures.append(now)
-
-        # Remove old failures outside window
         cutoff = now - CB_FAILURE_WINDOW_S
         self.failures = [t for t in self.failures if t > cutoff]
 
@@ -86,13 +139,21 @@ class InferenceRouterService(dbus.service.Object):
         super().__init__(self._bus_name, '/org/agentos/InferenceRouterd')
 
         self._circuit_breaker = CircuitBreaker()
+        self._config = load_config()
+
         self._stats = {
             'total_requests': 0,
             'local_routes': 0,
             'cloud_routes': 0,
             'failures': 0,
+            'cloud_tokens_used': 0,
         }
-        logger.info('registered on D-Bus')
+
+        cloud_cfg = self._config.get('cloud', {})
+        has_key = bool(cloud_cfg.get('api_key'))
+        logger.info('registered on D-Bus (cloud: %s, key: %s)',
+                     cloud_cfg.get('provider', 'none'),
+                     'configured' if has_key else 'NOT SET')
 
     def _get_proxy(self, bus_name, obj_path):
         """Get a D-Bus proxy."""
@@ -101,29 +162,36 @@ class InferenceRouterService(dbus.service.Object):
         except dbus.DBusException:
             return None
 
+    def _emit_audit(self, event_type, data):
+        """Emit audit event to auditor."""
+        try:
+            proxy = self._get_proxy('org.agentos.Auditor',
+                                    '/org/agentos/Auditor')
+            if proxy:
+                iface = dbus.Interface(proxy, 'org.agentos.Auditor')
+                event = dict(data)
+                event['event'] = event_type
+                event['source'] = 'inference-routerd'
+                iface.LogEvent(json.dumps(event))
+        except Exception:
+            pass
+
+    # ── System metrics ────────────────────────────────────────
+
     def _get_sys_metrics(self):
         """Query sys-monitord for current device state."""
         try:
             proxy = self._get_proxy('org.agentos.SysMonitord',
                                     '/org/agentos/SysMonitord')
             if proxy is None:
-                # Conservative defaults if sys-monitord unavailable
-                return {
-                    'cpu_percent': 90.0,
-                    'thermal_max_c': 80.0,
-                    'available_ram_mb': 128,
-                    'battery_percent': 10,
-                    'network_state': 'unknown',
-                }
+                return self._conservative_defaults()
 
             iface = dbus.Interface(proxy, 'org.agentos.SysMonitord')
-
             cpu = json.loads(str(iface.GetCpu()))
             memory = json.loads(str(iface.GetMemory()))
             thermal = json.loads(str(iface.GetThermal()))
             network = json.loads(str(iface.GetNetwork()))
 
-            # Get max thermal reading
             max_temp = 0.0
             for zone in thermal:
                 temp = zone.get('temp_c', 0)
@@ -139,13 +207,47 @@ class InferenceRouterService(dbus.service.Object):
             }
         except Exception as e:
             logger.error('sys-monitord query failed: %s', e)
-            return {
-                'cpu_percent': 90.0,
-                'thermal_max_c': 80.0,
-                'available_ram_mb': 128,
-                'battery_percent': 10,
-                'network_state': 'unknown',
-            }
+            return self._conservative_defaults()
+
+    def _conservative_defaults(self):
+        """Conservative defaults when sys-monitord is unavailable."""
+        return {
+            'cpu_percent': 90.0,
+            'thermal_max_c': 80.0,
+            'available_ram_mb': 128,
+            'battery_percent': 10,
+            'network_state': 'unknown',
+        }
+
+    # ── Model manager queries ─────────────────────────────────
+
+    def _check_local_model(self, capability):
+        """Query model-managerd for whether a local model exists."""
+        try:
+            proxy = self._get_proxy('org.agentos.ModelManagerd',
+                                    '/org/agentos/ModelManagerd')
+            if proxy is None:
+                return False
+            iface = dbus.Interface(proxy, 'org.agentos.ModelManagerd')
+            return bool(iface.HasCapability(capability))
+        except Exception as e:
+            logger.debug('model-managerd query failed: %s', e)
+            return False
+
+    def _get_best_local_model(self, capability):
+        """Get the best local model info for a capability."""
+        try:
+            proxy = self._get_proxy('org.agentos.ModelManagerd',
+                                    '/org/agentos/ModelManagerd')
+            if proxy is None:
+                return None
+            iface = dbus.Interface(proxy, 'org.agentos.ModelManagerd')
+            result = json.loads(str(iface.GetBestModel(capability)))
+            return result
+        except Exception:
+            return None
+
+    # ── Routing ───────────────────────────────────────────────
 
     def _decide_route(self, request_type, opts):
         """Decide whether to route locally or to cloud.
@@ -155,14 +257,23 @@ class InferenceRouterService(dbus.service.Object):
         metrics = self._get_sys_metrics()
         reasons = []
 
-        # Hard constraint: no local models yet in v0.1
-        has_local_model = False  # TODO: query model-managerd when available
+        # Hard constraint: check model-managerd for local model
+        has_local_model = self._check_local_model(request_type)
+
+        # Hard constraint: cloud API key configured?
+        cloud_cfg = self._config.get('cloud', {})
+        has_cloud_key = bool(cloud_cfg.get('api_key'))
 
         # Hard constraint: network needed for cloud
         network_up = metrics['network_state'] in ('up', 'unknown')
 
-        # Circuit breaker
-        if self._circuit_breaker.is_open:
+        # Circuit breaker check — also emit close event if it just closed
+        if not self._circuit_breaker.is_open:
+            if self._circuit_breaker.check_just_closed():
+                self._emit_audit('inference.circuit_breaker.close', {
+                    'backend': 'cloud',
+                })
+        else:
             reasons.append('circuit_breaker_open')
             if has_local_model:
                 return 'local', reasons
@@ -187,65 +298,212 @@ class InferenceRouterService(dbus.service.Object):
         # Decision
         if has_local_model and not prefer_cloud:
             return 'local', reasons + ['local_model_available']
-        elif network_up:
+        elif has_cloud_key and network_up:
             return 'cloud', reasons + ['cloud_selected']
         elif has_local_model:
-            return 'local', reasons + ['no_network_fallback_local']
+            return 'local', reasons + ['no_cloud_fallback_local']
+        elif not has_cloud_key:
+            return 'cloud', reasons + ['no_local_model', 'no_api_key']
         else:
-            return 'cloud', reasons + ['no_local_model']
+            return 'cloud', reasons + ['no_local_model', 'no_network']
 
-    def _emit_audit(self, event_type, data):
-        """Emit audit event to auditor."""
-        try:
-            proxy = self._get_proxy('org.agentos.Auditor',
-                                    '/org/agentos/Auditor')
-            if proxy:
-                iface = dbus.Interface(proxy, 'org.agentos.Auditor')
-                event = dict(data)
-                event['event'] = event_type
-                iface.LogEvent(json.dumps(event))
-        except Exception:
-            pass
+    # ── Cloud inference (Anthropic Messages API) ─────────────
 
     def _do_cloud_inference(self, request_type, prompt, opts):
-        """Execute cloud inference via net-brokerd.
+        """Execute cloud inference via net-brokerd → Anthropic Messages API.
 
-        For v0.1, returns a placeholder response. Real cloud backends
-        will be wired in when API keys and endpoint config are added.
+        Constructs a proper Anthropic API request, sends it through
+        net-brokerd's HttpRequest method, parses the response.
         """
-        # In v0.1, we don't have real cloud endpoints configured.
-        # Return a structured placeholder that shows the routing worked.
-        return {
-            'backend': 'cloud',
-            'status': 'simulated',
-            'response': '[cloud %s: endpoint not yet configured]' % (
-                request_type),
-            'note': 'Wire cloud API keys in /etc/agentos/inference.conf',
+        cloud_cfg = self._config.get('cloud', {})
+        api_key = cloud_cfg.get('api_key', '')
+        model = opts.get('model',
+                         cloud_cfg.get('model', 'claude-sonnet-4-20250514'))
+        endpoint = cloud_cfg.get('endpoint',
+                                  'https://api.anthropic.com/v1/messages')
+        max_tokens = opts.get('max_tokens',
+                              cloud_cfg.get('max_tokens', 1024))
+        api_version = cloud_cfg.get('api_version', '2023-06-01')
+
+        if not api_key:
+            return {
+                'backend': 'cloud',
+                'status': 'error',
+                'error': 'no API key configured',
+                'response': '',
+                'note': 'Set cloud.api_key in /etc/agentos/inference.conf',
+            }
+
+        # Build Anthropic Messages API request body
+        if request_type == 'llm':
+            system_text = opts.get('system', '')
+            messages = opts.get('messages', [])
+            if not messages:
+                messages = [{'role': 'user', 'content': prompt}]
+            request_body = {
+                'model': model,
+                'max_tokens': max_tokens,
+                'messages': messages,
+            }
+            if system_text:
+                request_body['system'] = system_text
+        else:
+            # ASR/TTS/embed: wrap as LLM request (future: dedicated endpoints)
+            request_body = {
+                'model': model,
+                'max_tokens': max_tokens,
+                'messages': [{'role': 'user', 'content': prompt}],
+            }
+
+        headers = {
+            'x-api-key': api_key,
+            'anthropic-version': api_version,
+            'content-type': 'application/json',
         }
+
+        body_json = json.dumps(request_body)
+
+        # Send via net-brokerd
+        start_time = time.monotonic()
+        try:
+            proxy = self._get_proxy('org.agentos.NetBrokerd',
+                                    '/org/agentos/NetBrokerd')
+            if proxy is None:
+                return {
+                    'backend': 'cloud',
+                    'status': 'error',
+                    'error': 'net-brokerd unavailable',
+                    'response': '',
+                }
+
+            iface = dbus.Interface(proxy, 'org.agentos.NetBrokerd')
+            success, status_code, resp_body = iface.HttpRequest(
+                'POST', endpoint, json.dumps(headers), body_json)
+
+            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            success = bool(success)
+            status_code = int(status_code)
+            resp_body = str(resp_body)
+
+            if not success:
+                logger.error('cloud HTTP error: %s', resp_body)
+                return {
+                    'backend': 'cloud',
+                    'status': 'error',
+                    'error': resp_body,
+                    'response': '',
+                    'latency_ms': elapsed_ms,
+                }
+
+            if status_code != 200:
+                logger.error('cloud API error %d: %s',
+                             status_code, resp_body[:200])
+                return {
+                    'backend': 'cloud',
+                    'status': 'error',
+                    'error': 'HTTP %d' % status_code,
+                    'response': resp_body[:500],
+                    'latency_ms': elapsed_ms,
+                }
+
+            # Parse Anthropic response
+            try:
+                api_resp = json.loads(resp_body)
+            except json.JSONDecodeError:
+                return {
+                    'backend': 'cloud',
+                    'status': 'error',
+                    'error': 'invalid JSON in API response',
+                    'response': resp_body[:500],
+                    'latency_ms': elapsed_ms,
+                }
+
+            # Extract text from content blocks
+            content_blocks = api_resp.get('content', [])
+            text_parts = []
+            for block in content_blocks:
+                if block.get('type') == 'text':
+                    text_parts.append(block.get('text', ''))
+            response_text = '\n'.join(text_parts)
+
+            # Track token usage
+            usage = api_resp.get('usage', {})
+            input_tokens = usage.get('input_tokens', 0)
+            output_tokens = usage.get('output_tokens', 0)
+            self._stats['cloud_tokens_used'] += input_tokens + output_tokens
+
+            logger.info('cloud OK: %d in + %d out tokens, %dms',
+                        input_tokens, output_tokens, elapsed_ms)
+
+            return {
+                'backend': 'cloud',
+                'status': 'ok',
+                'response': response_text,
+                'model': api_resp.get('model', model),
+                'usage': {
+                    'input_tokens': input_tokens,
+                    'output_tokens': output_tokens,
+                },
+                'stop_reason': api_resp.get('stop_reason', ''),
+                'latency_ms': elapsed_ms,
+            }
+
+        except Exception as e:
+            elapsed_ms = int((time.monotonic() - start_time) * 1000)
+            logger.error('cloud inference exception: %s', e)
+            return {
+                'backend': 'cloud',
+                'status': 'error',
+                'error': str(e),
+                'response': '',
+                'latency_ms': elapsed_ms,
+            }
+
+    # ── Local inference ──────────────────────────────────────
 
     def _do_local_inference(self, request_type, prompt, opts):
-        """Execute local inference.
+        """Execute local inference using installed model.
 
-        For v0.1, returns a placeholder. Real local backends (llama.cpp, etc.)
-        will be added when model-managerd is implemented.
+        Queries model-managerd for the best model. Actual local backends
+        (llama.cpp, whisper.cpp) will be wired when available.
         """
+        model_info = self._get_best_local_model(request_type)
+        if model_info is None:
+            return {
+                'backend': 'local',
+                'status': 'error',
+                'error': 'no local model for %s' % request_type,
+                'response': '',
+                'note': 'Register a model via model-managerd',
+            }
+
+        # TODO: dispatch to actual local backend based on
+        # model_info['backend'] (e.g., 'llama.cpp', 'whisper.cpp')
         return {
             'backend': 'local',
-            'status': 'simulated',
-            'response': '[local %s: no model installed]' % request_type,
-            'note': 'Install a local model via model-managerd',
+            'status': 'error',
+            'error': 'local inference runtime not yet available',
+            'response': '',
+            'model': model_info.get('name', model_info.get('model_id', '')),
+            'note': 'Model registered but no local runtime wired yet',
         }
+
+    # ── D-Bus Methods ────────────────────────────────────────
 
     @dbus.service.method(IFACE, in_signature='', out_signature='sst')
     def Health(self):
         """Return service health status."""
         uptime = int(time.monotonic() - self._start_time)
         cb_state = 'open' if self._circuit_breaker.is_open else 'closed'
-        details = '%d requests (L:%d C:%d), circuit breaker: %s' % (
+        cloud_cfg = self._config.get('cloud', {})
+        has_key = bool(cloud_cfg.get('api_key'))
+        details = ('%d reqs (L:%d C:%d F:%d), cb:%s, key:%s' % (
             self._stats['total_requests'],
             self._stats['local_routes'],
             self._stats['cloud_routes'],
-            cb_state)
+            self._stats['failures'],
+            cb_state,
+            'yes' if has_key else 'NO'))
         return ('healthy', details, uptime)
 
     @dbus.service.method(IFACE, in_signature='sss', out_signature='s')
@@ -255,10 +513,10 @@ class InferenceRouterService(dbus.service.Object):
         Args:
             request_type: "llm", "asr", "tts", or "embed"
             prompt: the input text/data
-            opts_json: JSON options (model preference, max_tokens, etc.)
+            opts_json: JSON options {model, max_tokens, system, messages}
 
         Returns:
-            JSON: {backend, status, response, route_decision}
+            JSON: {backend, status, response, route_decision, ...}
         """
         self._stats['total_requests'] += 1
         request_type = str(request_type)
@@ -273,7 +531,7 @@ class InferenceRouterService(dbus.service.Object):
         backend, reason_codes = self._decide_route(request_type, opts)
         metrics = self._get_sys_metrics()
 
-        # Emit routing audit event
+        # Emit routing audit event (spec §8.3)
         self._emit_audit('inference.route.selected', {
             'backend': backend,
             'request_type': request_type,
@@ -312,7 +570,7 @@ class InferenceRouterService(dbus.service.Object):
             'reason_codes': reason_codes,
         }
 
-        logger.info('%s request -> %s (%s)',
+        logger.info('%s -> %s (%s)',
                      request_type, backend, ', '.join(reason_codes))
 
         return json.dumps(result)
@@ -325,14 +583,15 @@ class InferenceRouterService(dbus.service.Object):
             'open' if self._circuit_breaker.is_open else 'closed')
         stats['uptime_seconds'] = int(
             time.monotonic() - self._start_time)
+        cloud_cfg = self._config.get('cloud', {})
+        stats['cloud_provider'] = cloud_cfg.get('provider', 'none')
+        stats['cloud_model'] = cloud_cfg.get('model', 'none')
+        stats['cloud_key_set'] = bool(cloud_cfg.get('api_key'))
         return json.dumps(stats)
 
     @dbus.service.method(IFACE, in_signature='', out_signature='s')
     def GetRoutePreview(self):
-        """Preview what route would be chosen right now (without executing).
-
-        Returns JSON with current metrics and the routing decision.
-        """
+        """Preview what route would be chosen right now."""
         metrics = self._get_sys_metrics()
         backend, reasons = self._decide_route('llm', {})
         return json.dumps({
@@ -341,7 +600,26 @@ class InferenceRouterService(dbus.service.Object):
             'current_metrics': metrics,
             'circuit_breaker': (
                 'open' if self._circuit_breaker.is_open else 'closed'),
+            'cloud_configured': bool(
+                self._config.get('cloud', {}).get('api_key')),
+            'local_model_available': self._check_local_model('llm'),
         })
+
+    @dbus.service.method(IFACE, in_signature='', out_signature='s')
+    def ReloadConfig(self):
+        """Reload inference config from disk."""
+        try:
+            self._config = load_config()
+            cloud_cfg = self._config.get('cloud', {})
+            has_key = bool(cloud_cfg.get('api_key'))
+            msg = 'config reloaded (key: %s)' % (
+                'set' if has_key else 'not set')
+            logger.info(msg)
+            return json.dumps({'success': True, 'message': msg})
+        except Exception as e:
+            msg = 'reload failed: %s' % e
+            logger.error(msg)
+            return json.dumps({'success': False, 'message': msg})
 
 
 def main():

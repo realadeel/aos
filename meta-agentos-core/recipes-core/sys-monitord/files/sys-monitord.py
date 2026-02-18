@@ -81,6 +81,18 @@ class SysMonitord(dbus.service.Object):
         self._details = 'running'
         logger.info('registered on D-Bus, polling started')
 
+    def _set_health(self, new_status, new_details):
+        """Update health status and emit audit event on change."""
+        old_status = self._status
+        self._status = new_status
+        self._details = new_details
+        if old_status != new_status:
+            self._emit_audit('service.health.changed', {
+                'service': 'sys-monitord',
+                'old_status': old_status,
+                'new_status': new_status,
+            })
+
     # ── Audit ────────────────────────────────────────────────
 
     def _emit_audit(self, event_type, data):
@@ -177,12 +189,17 @@ class SysMonitord(dbus.service.Object):
                 self._memory_critical_fired = True
                 logger.warning('CRITICAL: available memory %d MB < %d MB',
                                available_mb, MEMORY_CRITICAL_MB)
+                self._set_health('degraded',
+                                 'memory critical: %d MB available' %
+                                 available_mb)
                 self.MemoryCritical(available_mb)
                 self._emit_audit('system.memory.critical', {
                     'available_mb': available_mb,
                     'threshold_mb': MEMORY_CRITICAL_MB,
                 })
         else:
+            if self._memory_critical_fired:
+                self._set_health('healthy', 'running')
             self._memory_critical_fired = False
 
     def _poll_thermal(self):

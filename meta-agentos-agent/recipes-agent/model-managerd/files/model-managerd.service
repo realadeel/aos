@@ -1,0 +1,31 @@
+[Unit]
+Description=AgentOS Local Model Manager
+After=dbus.service
+Wants=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.agentos.ModelManagerd
+ExecStart=/usr/bin/model-managerd
+User=_model-manager
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=3
+StartLimitIntervalSec=30
+
+# Sandboxing — needs write access to model storage
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallFilter=@system-service
+ReadWritePaths=/var/lib/agentos/models
+StateDirectory=agentos/models
+StateDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target

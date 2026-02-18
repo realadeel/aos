@@ -170,6 +170,27 @@ class BrokerDispatchService(dbus.service.Object):
             'metadata': metadata,
         })
 
+        if policy_action == 'prompt':
+            # User consent required — emit audit and deny for now
+            # (ui-web will implement the consent flow in Phase 6)
+            prompt_text = policy_result.get('prompt_message',
+                                            'User consent required')
+            self._emit_audit('capability.prompted', {
+                'principal': principal,
+                'capability': capability,
+                'prompt_text': prompt_text,
+            })
+            self._deny_count += 1
+            logger.info('PROMPTED (denied pending consent): %s requesting %s',
+                         principal, capability)
+            return json.dumps({
+                'allowed': False,
+                'result': None,
+                'reason': 'user consent required: %s' % prompt_text,
+                'rule_name': policy_result.get('rule_name', ''),
+                'needs_consent': True,
+            })
+
         if policy_action != 'allow':
             self._deny_count += 1
             reason = policy_result.get('reason', 'denied by policy')

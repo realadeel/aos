@@ -1,8 +1,7 @@
 [Unit]
 Description=AgentOS Inference Fabric Router
-After=dbus.service net-brokerd.service sys-monitord.service
-Requires=net-brokerd.service sys-monitord.service
-Wants=dbus.service
+After=dbus.service net-brokerd.service sys-monitord.service model-managerd.service
+Wants=dbus.service net-brokerd.service sys-monitord.service model-managerd.service
 
 [Service]
 Type=dbus
@@ -14,6 +13,7 @@ RestartSec=5
 StartLimitBurst=3
 StartLimitIntervalSec=30
 
+# Sandboxing — needs read access to inference config
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
@@ -23,6 +23,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 SystemCallFilter=@system-service
+ReadOnlyPaths=/etc/agentos
 
 [Install]
 WantedBy=multi-user.target

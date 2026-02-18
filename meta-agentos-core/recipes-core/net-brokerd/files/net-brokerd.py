@@ -36,6 +36,7 @@ class NetBrokerd(dbus.service.Object):
 
     def __init__(self, bus):
         self._start_time = time.monotonic()
+        self._bus = bus
         bus_name = dbus.service.BusName(self.IFACE, bus)
         super().__init__(bus_name, '/org/agentos/NetBrokerd')
 
@@ -47,6 +48,19 @@ class NetBrokerd(dbus.service.Object):
         self._per_host = {}  # hostname -> {"requests": int, "bytes": int}
 
         logger.info('registered on D-Bus')
+
+    def _emit_audit(self, event_type, data):
+        """Emit audit event to auditor."""
+        try:
+            proxy = self._bus.get_object('org.agentos.Auditor',
+                                          '/org/agentos/Auditor')
+            iface = dbus.Interface(proxy, 'org.agentos.Auditor')
+            event = dict(data)
+            event['event'] = event_type
+            event['source'] = 'net-brokerd'
+            iface.LogEvent(json.dumps(event))
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # helpers
@@ -139,6 +153,12 @@ class NetBrokerd(dbus.service.Object):
             self._record_stats(hostname, len(resp_body))
             logger.info('HttpRequest %s %s -> %d (%d bytes)',
                         method, url, status, len(resp_body))
+            self._emit_audit('network.egress', {
+                'destination': hostname,
+                'method': method,
+                'status_code': status,
+                'bytes': len(resp_body),
+            })
             return (True, status, resp_body.decode('utf-8', errors='replace'))
         except HTTPError as exc:
             # We still got an HTTP response, just an error code.
@@ -148,6 +168,12 @@ class NetBrokerd(dbus.service.Object):
                 err_body = b''
             self._record_stats(hostname, len(err_body))
             logger.warning('HttpRequest %s %s -> HTTP %d', method, url, exc.code)
+            self._emit_audit('network.egress', {
+                'destination': hostname,
+                'method': method,
+                'status_code': exc.code,
+                'bytes': len(err_body),
+            })
             return (True, exc.code, err_body.decode('utf-8', errors='replace'))
         except URLError as exc:
             logger.error('HttpRequest %s %s -> URLError: %s', method, url, exc.reason)

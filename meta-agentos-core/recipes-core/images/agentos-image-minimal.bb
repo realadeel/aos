@@ -24,6 +24,7 @@ AGENTOS_CORE_INSTALL = " \
 AGENTOS_AGENT_INSTALL = " \
     agentd \
     inference-routerd \
+    model-managerd \
     taskd \
     ui-web \
 "

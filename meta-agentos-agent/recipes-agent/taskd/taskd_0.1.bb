@@ -20,7 +20,7 @@ USERADD_PARAM:${PN} = "-r -s /bin/false -d /nonexistent _taskd"
 SYSTEMD_SERVICE:${PN} = "taskd.service"
 SYSTEMD_AUTO_ENABLE = "enable"
 
-RDEPENDS:${PN} = "python3 python3-dbus python3-pygobject agentd"
+RDEPENDS:${PN} = "python3 python3-dbus python3-pygobject python3-json agentd"
 
 do_install() {
     install -d ${D}${bindir}
