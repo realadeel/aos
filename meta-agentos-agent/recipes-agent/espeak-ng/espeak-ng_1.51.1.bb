@@ -8,24 +8,23 @@ SRC_URI = "git://github.com/espeak-ng/espeak-ng.git;protocol=https;nobranch=1"
 SRCREV = "34762a2b9621d3643e67a00642984c21f0626bdc"
 
 S = "${WORKDIR}/git"
-# espeak-ng requires in-tree builds (dictsource/, src/include/ paths)
 B = "${S}"
 
 inherit autotools pkgconfig
 
-# automake requires these GNU standard files to exist;
-# also create dictsource dir and ensure src/include is populated
+# automake requires these GNU standard files
 do_configure:prepend() {
     touch ${S}/AUTHORS ${S}/NEWS
     mkdir -p ${S}/dictsource
 }
 
-# No pcaudiolib needed — we only use espeak-ng as a phonemizer for piper,
-# not for direct audio output
+# No pcaudiolib needed — we only use espeak-ng as a phonemizer for piper
 DEPENDS = ""
 
-# Add source include path explicitly in case B != S in cached builds
-CFLAGS += "-I${S}/src/include -I${S}/src/include/compat"
+# Add the real include path for espeak-ng headers. Do NOT add compat/
+# subdir — those compat headers shadow glibc system headers and break
+# cross-compilation (duplicate type defs for intmax_t, size_t, etc.)
+CFLAGS += "-I${S}/src/include"
 
 EXTRA_OECONF = " \
     --without-async \
@@ -33,6 +32,18 @@ EXTRA_OECONF = " \
     --without-sonic \
     --without-pcaudiolib \
 "
+
+# The Makefile references dictsource/ with relative paths from the build dir.
+# When Yocto builds out-of-tree, the build dir doesn't have dictsource/.
+# Create symlinks so the relative paths resolve.
+do_compile:prepend() {
+    if [ ! -e ${B}/dictsource ] && [ -d ${S}/dictsource ]; then
+        ln -sf ${S}/dictsource ${B}/dictsource
+    fi
+    if [ ! -e ${B}/espeak-ng-data ] && [ -d ${S}/espeak-ng-data ]; then
+        ln -sf ${S}/espeak-ng-data ${B}/espeak-ng-data
+    fi
+}
 
 # espeak-ng needs its data files
 FILES:${PN} += " \
