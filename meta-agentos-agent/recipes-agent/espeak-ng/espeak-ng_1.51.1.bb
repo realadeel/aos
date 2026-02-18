@@ -8,9 +8,11 @@ SRC_URI = "git://github.com/espeak-ng/espeak-ng.git;protocol=https;nobranch=1"
 SRCREV = "34762a2b9621d3643e67a00642984c21f0626bdc"
 
 S = "${WORKDIR}/git"
-B = "${S}"
 
-inherit autotools pkgconfig
+# Use autotools-brokensep to force in-tree builds (B=S).
+# espeak-ng's build system expects to run from the source directory —
+# it uses relative paths for dictsource/ and espeak-ng-data/.
+inherit autotools-brokensep pkgconfig
 
 BBCLASSEXTEND = "native"
 
@@ -27,7 +29,7 @@ DEPENDS:class-native = ""
 # Add the real include path for espeak-ng headers. Do NOT add compat/
 # subdir — those compat headers shadow glibc system headers and break
 # cross-compilation (duplicate type defs for intmax_t, size_t, etc.)
-CFLAGS += "-I${S}/src/include"
+CFLAGS:append = " -I${S}/src/include"
 
 EXTRA_OECONF = " \
     --without-async \
@@ -35,6 +37,9 @@ EXTRA_OECONF = " \
     --without-sonic \
     --without-pcaudiolib \
 "
+
+# Also pass via CPPFLAGS which autotools always honors
+CPPFLAGS:append = " -I${S}/src/include"
 
 # The Makefile references dictsource/ with relative paths from the build dir.
 # When Yocto builds out-of-tree, the build dir doesn't have dictsource/.
