@@ -34,23 +34,17 @@ do_install() {
         install -m 0755 ${B}/bin/main ${D}${bindir}/llama-cli
     fi
 
-    # Shared libraries — only create dir if we have libs to install
-    found_libs=0
-    for f in ${B}/src/libllama.so* ${B}/ggml/src/libggml*.so*; do
-        if [ -f "$f" ]; then
-            found_libs=1
-            break
+    # Shared libraries — find all .so files in build tree
+    install -d ${D}${libdir}
+    find ${B} -name "libllama.so*" -o -name "libggml*.so*" | while read f; do
+        if [ -f "$f" ] && [ ! -h "$f" ]; then
+            install -m 0755 "$f" ${D}${libdir}/
+        elif [ -h "$f" ]; then
+            cp -a "$f" ${D}${libdir}/
         fi
     done
-    if [ "$found_libs" = "1" ]; then
-        install -d ${D}${libdir}
-        for f in ${B}/src/libllama.so* ${B}/ggml/src/libggml*.so*; do
-            if [ -f "$f" ]; then
-                install -m 0755 "$f" ${D}${libdir}/
-            fi
-        done
-    fi
 }
 
 INSANE_SKIP:${PN} = "dev-so dev-elf dev-deps file-rdeps"
+INSANE_SKIP:${PN}-dev = "dev-elf"
 FILES:${PN} += "${libdir}/*.so*"
