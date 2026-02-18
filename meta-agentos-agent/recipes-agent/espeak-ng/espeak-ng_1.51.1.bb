@@ -13,14 +13,19 @@ B = "${S}"
 
 inherit autotools pkgconfig
 
-# automake requires these GNU standard files to exist
+# automake requires these GNU standard files to exist;
+# also create dictsource dir and ensure src/include is populated
 do_configure:prepend() {
     touch ${S}/AUTHORS ${S}/NEWS
+    mkdir -p ${S}/dictsource
 }
 
 # No pcaudiolib needed — we only use espeak-ng as a phonemizer for piper,
 # not for direct audio output
 DEPENDS = ""
+
+# Add source include path explicitly in case B != S in cached builds
+CFLAGS += "-I${S}/src/include -I${S}/src/include/compat"
 
 EXTRA_OECONF = " \
     --without-async \
