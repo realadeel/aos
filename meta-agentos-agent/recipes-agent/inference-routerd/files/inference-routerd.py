@@ -320,7 +320,7 @@ class InferenceRouterService(dbus.service.Object):
         cloud_cfg = self._config.get('cloud', {})
         api_key = cloud_cfg.get('api_key', '')
         model = opts.get('model',
-                         cloud_cfg.get('model', 'claude-sonnet-4-20250514'))
+                         cloud_cfg.get('model', 'claude-haiku-4-5-20251001'))
         endpoint = cloud_cfg.get('endpoint',
                                   'https://api.anthropic.com/v1/messages')
         max_tokens = opts.get('max_tokens',
@@ -539,11 +539,7 @@ class InferenceRouterService(dbus.service.Object):
         temp = params.get('temperature', 0.7)
         top_p = params.get('top_p', 0.9)
         repeat_penalty = params.get('repeat_penalty', 1.1)
-        # Cap local tokens to avoid D-Bus 25s timeout — TinyLlama on Pi 5
-        # generates ~50 tokens quickly but 128+ causes timeout
-        LOCAL_MAX_TOKENS = 64
-        requested = opts.get('max_tokens', LOCAL_MAX_TOKENS)
-        max_tokens = min(requested, LOCAL_MAX_TOKENS)
+        max_tokens = min(opts.get('max_tokens', 128), 128)
 
         # Build llama-cli command
         cmd = [
@@ -560,7 +556,7 @@ class InferenceRouterService(dbus.service.Object):
             '--no-conversation',
         ]
 
-        timeout = opts.get('timeout', 120)
+        timeout = opts.get('timeout', 30)
         logger.info('llama.cpp: %s, %d tokens', model_path, max_tokens)
 
         proc = subprocess.run(
