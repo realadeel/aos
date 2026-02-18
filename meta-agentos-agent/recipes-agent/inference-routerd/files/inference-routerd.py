@@ -539,7 +539,11 @@ class InferenceRouterService(dbus.service.Object):
         temp = params.get('temperature', 0.7)
         top_p = params.get('top_p', 0.9)
         repeat_penalty = params.get('repeat_penalty', 1.1)
-        max_tokens = opts.get('max_tokens', 64)
+        # Cap local tokens to avoid D-Bus 25s timeout — TinyLlama on Pi 5
+        # generates ~50 tokens quickly but 128+ causes timeout
+        LOCAL_MAX_TOKENS = 64
+        requested = opts.get('max_tokens', LOCAL_MAX_TOKENS)
+        max_tokens = min(requested, LOCAL_MAX_TOKENS)
 
         # Build llama-cli command
         cmd = [
