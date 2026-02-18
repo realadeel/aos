@@ -39,7 +39,9 @@ class ModelStore:
     def _ensure_dirs(self):
         """Create model storage directory if needed."""
         try:
-            os.makedirs(self.models_dir, exist_ok=True)
+            os.makedirs(self.models_dir, mode=0o755, exist_ok=True)
+            # Ensure world-readable so inference-routerd can access model files
+            os.chmod(self.models_dir, 0o755)
         except OSError as e:
             logger.error('cannot create models dir %s: %s',
                          self.models_dir, e)
