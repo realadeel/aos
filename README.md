@@ -1,8 +1,8 @@
 # AgentOS
 
-An agent-native operating system for Raspberry Pi 5, built with Yocto.
+An agent-native operating system built with Yocto. Designed to run on phones and ultra-small hardware — starting with Raspberry Pi 5, then PinePhone, then custom boards.
 
-Agents are first-class OS workloads. The OS provides structured, auditable, capability-governed tool execution, memory, long-running tasks, voice interaction, and local+cloud inference routing.
+Agents are first-class OS workloads. The OS provides structured, auditable, capability-governed tool execution, memory, long-running tasks, voice interaction, and local+cloud inference routing. No Android. No app compatibility layers. Just agents, tools, and a voice-first interface.
 
 ## Architecture
 
@@ -32,6 +32,8 @@ All IPC via D-Bus (control) + Unix domain sockets (streaming). Every service run
 - **Phase 8** — Signed updates with A/B rootfs rollback
 - **Phase 9** — OCI container isolation for third-party tools
 - **Phase 10** — Hardening, integration tests, v0.1 acceptance criteria
+- **Phase 11** — PinePhone BSP layer, display/input optional, voice-first UX
+- **Phase 12** — Custom hardware board bring-up, power management, suspend/wake
 
 ## Build
 
