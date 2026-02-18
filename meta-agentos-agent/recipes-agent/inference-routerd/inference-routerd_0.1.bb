@@ -31,7 +31,6 @@ RDEPENDS:${PN} = " \
     model-managerd \
     whisper-cpp \
     piper-tts \
-    espeak-ng \
     llama-cpp \
 "
 

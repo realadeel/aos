@@ -34,7 +34,6 @@ AGENTOS_AGENT_INSTALL = " \
 AGENTOS_VOICE = " \
     whisper-cpp \
     whisper-model-tiny \
-    espeak-ng \
     piper-tts \
     piper-voice-en \
     llama-cpp \

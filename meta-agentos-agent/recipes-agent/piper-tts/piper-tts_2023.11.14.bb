@@ -5,6 +5,8 @@ LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
 # Pre-built ARM64 binary release (tag is 2023.11.14-2)
+# Bundles: piper, piper_phonemize, espeak-ng binary, libespeak-ng.so,
+#          libpiper_phonemize.so, espeak-ng-data/
 SRC_URI = "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_aarch64.tar.gz;name=binary"
 SRC_URI[binary.sha256sum] = "fea0fd2d87c54dbc7078d0f878289f404bd4d6eea6e7444a77835d1537ab88eb"
 
@@ -17,28 +19,38 @@ S = "${WORKDIR}/piper"
 do_configure[noexec] = "1"
 do_compile[noexec] = "1"
 
-RDEPENDS:${PN} = "espeak-ng"
-
 INSANE_SKIP:${PN} = "already-stripped ldflags file-rdeps"
 
 do_install() {
+    # Main binaries
     install -d ${D}${bindir}
     install -m 0755 ${S}/piper ${D}${bindir}/piper
-
-    # Piper shared libraries — only create libdir if libs exist
-    if [ -d "${S}/lib" ] && ls ${S}/lib/*.so* >/dev/null 2>&1; then
-        install -d ${D}${libdir}
-        for lib in ${S}/lib/*.so*; do
-            if [ -f "$lib" ]; then
-                install -m 0755 "$lib" ${D}${libdir}/
-            fi
-        done
+    if [ -f "${S}/piper_phonemize" ]; then
+        install -m 0755 ${S}/piper_phonemize ${D}${bindir}/piper_phonemize
+    fi
+    # Bundled espeak-ng binary (used by piper for phonemization)
+    if [ -f "${S}/espeak-ng" ]; then
+        install -m 0755 ${S}/espeak-ng ${D}${bindir}/espeak-ng
     fi
 
-    # espeak-ng data bundled with piper
+    # Shared libraries (libespeak-ng, libpiper_phonemize, etc.)
+    install -d ${D}${libdir}
+    for lib in ${S}/lib*.so*; do
+        if [ -f "$lib" ]; then
+            install -m 0755 "$lib" ${D}${libdir}/
+        fi
+    done
+
+    # espeak-ng-data bundled with piper
     if [ -d "${S}/espeak-ng-data" ]; then
         install -d ${D}${datadir}/piper
         cp -R ${S}/espeak-ng-data ${D}${datadir}/piper/
+    fi
+
+    # ONNX Runtime model data
+    if [ -f "${S}/libtashkeel_model.ort" ]; then
+        install -d ${D}${datadir}/piper
+        install -m 0644 ${S}/libtashkeel_model.ort ${D}${datadir}/piper/
     fi
 }
 
