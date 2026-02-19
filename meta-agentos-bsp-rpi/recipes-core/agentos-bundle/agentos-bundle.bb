@@ -14,6 +14,9 @@ RAUC_BUNDLE_SLOTS = "rootfs"
 RAUC_SLOT_rootfs = "agentos-image-minimal"
 RAUC_SLOT_rootfs[fstype] = "ext4"
 
+# Ensure the image is built before the bundle
+do_configure[depends] += "agentos-image-minimal:do_image_complete"
+
 # Key and cert paths are set in local.conf:
 #   RAUC_KEY_FILE = "${HOME}/.agentos/rauc-keys/signing.key.pem"
 #   RAUC_CERT_FILE = "${HOME}/.agentos/rauc-keys/signing.cert.pem"
