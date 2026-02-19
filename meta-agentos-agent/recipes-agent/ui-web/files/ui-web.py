@@ -411,10 +411,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._send_json(502, {'error': str(result)})
 
     def _handle_update_install(self):
-        body = self._read_body()
-        if body is None:
+        data = self._parse_json_body()
+        if data is None:
             return
-        source = body.get('source', '')
+        source = data.get('source', '')
         if not source:
             self._send_json(400, {'error': 'missing source path'})
             return
