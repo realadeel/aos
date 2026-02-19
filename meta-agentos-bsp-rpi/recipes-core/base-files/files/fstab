@@ -1,0 +1,12 @@
+# /etc/fstab — AgentOS for Raspberry Pi 5
+/dev/root            /                    auto       defaults              1  1
+proc                 /proc                proc       defaults              0  0
+devpts               /dev/pts             devpts     mode=0620,ptmxmode=0666,gid=5      0  0
+tmpfs                /run                 tmpfs      mode=0755,nodev,nosuid,strictatime 0  0
+tmpfs                /var/volatile        tmpfs      defaults              0  0
+
+# Boot partition — must be mounted for fw_printenv/fw_setenv (RAUC)
+/dev/mmcblk0p1       /boot                vfat       defaults,sync         0  0
+
+# Persistent data partition
+/dev/mmcblk0p4       /data                ext4       defaults              0  2
