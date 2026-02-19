@@ -567,7 +567,7 @@ function renderAuditResults(el, events) {
 // ── Update page ─────────────────────────────────────────
 async function renderUpdate(main) {
     main.innerHTML = `
-        <div class="section-title">Slot Status</div>
+        <div class="section-title">Slot Status <span style="opacity:0.5;font-size:0.8em">(build 2)</span></div>
         <div id="update-slots" class="cards"></div>
         <div class="section-title">Current Status</div>
         <div id="update-status" class="cards"></div>
