@@ -4,6 +4,9 @@ LICENSE = "MIT"
 
 inherit core-image
 
+# ext4 needed by RAUC bundle, wic is the SD card image
+IMAGE_FSTYPES:append = " ext4"
+
 IMAGE_FEATURES += " \
     ssh-server-openssh \
     debug-tweaks \
