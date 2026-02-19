@@ -43,6 +43,7 @@ SERVICES = [
     ('inference-routerd', 'org.agentos.InferenceRouterd',  '/org/agentos/InferenceRouterd'),
     ('model-managerd',    'org.agentos.ModelManagerd',     '/org/agentos/ModelManagerd'),
     ('voice-pipelined',   'org.agentos.VoicePipelined',    '/org/agentos/VoicePipelined'),
+    ('update-managerd',   'org.agentos.UpdateManagerd',    '/org/agentos/UpdateManagerd'),
     ('ui-web',            'org.agentos.UiWeb',             '/org/agentos/UiWeb'),
 ]
 
@@ -146,6 +147,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._handle_list_policies()
         elif path == '/api/audit':
             self._handle_audit(query)
+        elif path == '/api/update/status':
+            self._handle_update_status()
+        elif path == '/api/update/slots':
+            self._handle_update_slots()
         else:
             self._serve_static(path)
 
@@ -168,6 +173,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._handle_policy_evaluate()
         elif path == '/api/policies/reload':
             self._handle_policy_reload()
+        elif path == '/api/update/install':
+            self._handle_update_install()
+        elif path == '/api/update/mark-good':
+            self._handle_update_mark_good()
         else:
             self._send_json(404, {'error': 'not found'})
 
@@ -379,6 +388,44 @@ class ApiHandler(BaseHTTPRequestHandler):
             limit = 100
         ok, result = self._dbus('org.agentos.Auditor', 'Query',
                                 event_type, principal, limit)
+        if ok:
+            self._send_json(200, json.loads(str(result)))
+        else:
+            self._send_json(502, {'error': str(result)})
+
+
+    # ── Update ─────────────────────────────────────────────
+
+    def _handle_update_status(self):
+        ok, result = self._dbus('org.agentos.UpdateManagerd', 'GetStatus')
+        if ok:
+            self._send_json(200, json.loads(str(result)))
+        else:
+            self._send_json(502, {'error': str(result)})
+
+    def _handle_update_slots(self):
+        ok, result = self._dbus('org.agentos.UpdateManagerd', 'GetSlotStatus')
+        if ok:
+            self._send_json(200, json.loads(str(result)))
+        else:
+            self._send_json(502, {'error': str(result)})
+
+    def _handle_update_install(self):
+        body = self._read_body()
+        if body is None:
+            return
+        source = body.get('source', '')
+        if not source:
+            self._send_json(400, {'error': 'missing source path'})
+            return
+        ok, result = self._dbus('org.agentos.UpdateManagerd', 'Install', source)
+        if ok:
+            self._send_json(200, json.loads(str(result)))
+        else:
+            self._send_json(502, {'error': str(result)})
+
+    def _handle_update_mark_good(self):
+        ok, result = self._dbus('org.agentos.UpdateManagerd', 'MarkGood')
         if ok:
             self._send_json(200, json.loads(str(result)))
         else:

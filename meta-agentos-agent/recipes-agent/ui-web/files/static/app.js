@@ -49,7 +49,8 @@ function esc(s) {
 
 // ── Router ───────────────────────────────────────────────
 const pages = { system: renderSystem, chat: renderChat, tasks: renderTasks,
-    inference: renderInference, policies: renderPolicies, audit: renderAudit };
+    inference: renderInference, policies: renderPolicies, audit: renderAudit,
+    update: renderUpdate };
 
 function navigate(page) {
     state.timers.forEach(clearInterval);
@@ -561,4 +562,110 @@ function renderAuditResults(el, events) {
             </tr>`;
         }).join('')}</tbody>
     </table>`;
+}
+
+// ── Update page ─────────────────────────────────────────
+async function renderUpdate(main) {
+    main.innerHTML = `
+        <div class="section-title">Slot Status</div>
+        <div id="update-slots" class="cards"></div>
+        <div class="section-title">Current Status</div>
+        <div id="update-status" class="cards"></div>
+        <div class="section-title">Install Bundle</div>
+        <div class="form-row">
+            <input id="update-source" type="text" placeholder="/tmp/bundle.raucb" style="flex:1">
+            <button id="update-install-btn">Install</button>
+        </div>
+        <div style="margin-top:1rem">
+            <button id="update-mark-good-btn" class="btn-ok">Mark Good</button>
+        </div>
+    `;
+
+    async function refresh() {
+        await Promise.all([refreshUpdateStatus(), refreshUpdateSlots()]);
+    }
+
+    async function refreshUpdateStatus() {
+        try {
+            const s = await api('GET', '/api/update/status');
+            const el = $('#update-status');
+            if (s.error) {
+                el.innerHTML = `<div class="card"><div class="card-label">Error</div><div class="card-value">${esc(s.error)}</div></div>`;
+                return;
+            }
+            el.innerHTML = `
+                <div class="card"><div class="card-label">BOOTED SLOT</div><div class="card-value">${esc(s.booted_slot || 'unknown')}</div></div>
+                <div class="card"><div class="card-label">OPERATION</div><div class="card-value">${esc(s.operation || 'idle')}</div></div>
+                ${s.installing ? `<div class="card"><div class="card-label">PROGRESS</div><div class="card-value">${s.progress || 0}%</div><div class="bar"><div class="bar-fill bar-ok" style="width:${s.progress || 0}%"></div></div><div class="card-sub">${esc(s.progress_message || '')}</div></div>` : ''}
+                ${s.last_error ? `<div class="card"><div class="card-label">LAST ERROR</div><div class="card-value" style="color:var(--err)">${esc(s.last_error)}</div></div>` : ''}
+            `;
+        } catch (e) {
+            $('#update-status').innerHTML = `<div class="card"><div class="card-label">Error</div><div class="card-value">${esc(String(e))}</div></div>`;
+        }
+    }
+
+    async function refreshUpdateSlots() {
+        try {
+            const slots = await api('GET', '/api/update/slots');
+            const el = $('#update-slots');
+            if (slots.error) {
+                el.innerHTML = `<div class="card"><div class="card-label">Error</div><div class="card-value">${esc(slots.error)}</div></div>`;
+                return;
+            }
+            if (!Array.isArray(slots)) {
+                el.innerHTML = '<div class="card"><div class="card-label">No slot data</div></div>';
+                return;
+            }
+            el.innerHTML = slots.map(s => {
+                const bootStatus = s['boot-status'] || s.state || '';
+                const isBooted = s.booted === 'true' || s.booted === '1';
+                const dot = isBooted ? '<span style="color:var(--ok)">&#9679;</span>' : '<span style="color:var(--muted)">&#9675;</span>';
+                return `<div class="card">
+                    <div class="card-label">${dot} ${esc(s.name || 'unknown')}</div>
+                    <div class="card-value">${esc(bootStatus)}</div>
+                    <div class="card-sub">
+                        ${s.installed ? 'Installed: ' + esc(s['installed.timestamp'] || s.installed || '') + '<br>' : ''}
+                        ${s.sha256 ? 'SHA256: ' + esc(s.sha256.substring(0, 16)) + '...' : ''}
+                    </div>
+                </div>`;
+            }).join('');
+        } catch (e) {
+            $('#update-slots').innerHTML = `<div class="card"><div class="card-label">Error</div><div class="card-value">${esc(String(e))}</div></div>`;
+        }
+    }
+
+    // Install button
+    $('#update-install-btn').addEventListener('click', async () => {
+        const source = $('#update-source').value.trim();
+        if (!source) return;
+        const btn = $('#update-install-btn');
+        btn.disabled = true;
+        btn.textContent = 'Installing...';
+        try {
+            const r = await api('POST', '/api/update/install', { source });
+            if (r.error) alert('Install error: ' + r.error);
+        } catch (e) {
+            alert('Install failed: ' + e);
+        }
+        btn.disabled = false;
+        btn.textContent = 'Install';
+        refresh();
+    });
+
+    // Mark good button
+    $('#update-mark-good-btn').addEventListener('click', async () => {
+        const btn = $('#update-mark-good-btn');
+        btn.disabled = true;
+        try {
+            const r = await api('POST', '/api/update/mark-good');
+            if (r.error) alert('Mark good error: ' + r.error);
+        } catch (e) {
+            alert('Mark good failed: ' + e);
+        }
+        btn.disabled = false;
+        refresh();
+    });
+
+    await refresh();
+    state.timers.push(setInterval(refresh, 5000));
 }

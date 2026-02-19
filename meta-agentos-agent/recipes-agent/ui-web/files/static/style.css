@@ -392,6 +392,18 @@ tr:hover td { background: rgba(255, 255, 255, 0.03); }
     align-items: flex-end;
 }
 
+.btn-ok {
+    background: var(--ok);
+    color: #000;
+    border: none;
+    padding: 10px 24px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+}
+.btn-ok:hover { opacity: 0.9; }
+.btn-ok:disabled { opacity: 0.5; cursor: default; }
+
 /* ── Loading ───────────────────────────────────── */
 
 .loading {

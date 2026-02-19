@@ -1,0 +1,13 @@
+[Unit]
+Description=Mount AgentOS persistent data from /data partition
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target dbus.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/agentos-data-mounts
+
+[Install]
+WantedBy=sysinit.target

@@ -18,6 +18,8 @@ AGENTOS_CORE_INSTALL = " \
     fs-brokerd \
     net-brokerd \
     broker-dispatchd \
+    update-managerd \
+    agentos-data-mounts \
 "
 
 # Agent services (meta-agentos-agent)
