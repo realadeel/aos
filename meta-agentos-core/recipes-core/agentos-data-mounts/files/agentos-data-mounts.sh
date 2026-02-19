@@ -21,8 +21,9 @@ if ! mountpoint -q /data 2>/dev/null; then
     exit 0
 fi
 
-# Create RAUC data directory
+# Create RAUC data directory (owned by update-managerd user)
 mkdir -p "${RAUC_DATA}"
+chown _update-mgr:_update-mgr "${RAUC_DATA}" 2>/dev/null || true
 
 # Process each mount
 for mapping in ${MOUNTS}; do
