@@ -21,14 +21,16 @@ ui-web → agentd → broker-dispatchd → policy-engine
                            → inference-routerd (ASR, TTS)
                            → agentd (LLM)
          → taskd
+         → update-managerd → RAUC (A/B rootfs)
 auditor (receives events from all services)
+agentos-data-mounts (bind-mounts /data → rootfs, runs before all services)
 ```
 
-All IPC via D-Bus (control) + Unix domain sockets (streaming). Every service runs as a dedicated user with systemd sandboxing. Deny-by-default policy engine governs all capability requests. All 15 audit event types from the spec are emitted.
+All IPC via D-Bus (control) + Unix domain sockets (streaming). Every service runs as a dedicated user with systemd sandboxing. Deny-by-default policy engine governs all capability requests. All audit event types from the spec are emitted. OTA updates via RAUC with A/B rootfs and automatic rollback.
 
 ## Current Status
 
-**Phases 0–6 complete.** 13 services running on Pi 5 with real implementations:
+**Phases 0–8 complete.** 14 services running on Pi 5 with real implementations:
 
 - **sys-monitord** — live CPU/RAM/thermal/disk/network metrics from `/proc` and `/sys`, emits audit events on threshold crossings
 - **policy-engine** — evaluates capability requests against declarative JSON rules, deny-by-default, first-match-wins
@@ -42,7 +44,9 @@ All IPC via D-Bus (control) + Unix domain sockets (streaming). Every service run
 - **agentd** — full agent runtime: multi-turn conversations, session management, tool use loop (fs, network, system status) via broker-dispatchd, audit events per Appendix B
 - **taskd** — task supervisor: create/list/cancel/pause/resume, oneshot/scheduled/agent task types, retry with exponential backoff
 - **voice-pipelined** — full voice pipeline: capture → AEC → NS → VAD → ASR → LLM → TTS → playback, push-to-talk and continuous listening modes, session-based conversations, latency tracking
-- **ui-web** — stub (real implementation in Phase 7)
+- **update-managerd** — D-Bus wrapper for RAUC: bundle installation, slot status, auto mark-good after 60s health check, rollback detection
+- **agentos-data-mounts** — bind-mounts persistent /data paths to rootfs so configs, models, and logs survive OTA updates
+- **ui-web** — web control plane on port 8080: system health (14-service grid), chat (local/cloud LLM), tasks, inference routing, policies, audit log, OTA update management
 
 ### Voice & Inference Stack
 - **whisper.cpp** — local ASR (speech-to-text), NEON-optimized for ARM64
@@ -68,10 +72,10 @@ All IPC via D-Bus (control) + Unix domain sockets (streaming). Every service run
   *You talk to it and it thinks, uses tools, and runs background tasks.*
 - **Phase 6** — Voice pipeline (capture → AEC → VAD → ASR → TTS → playback) ✅
   *You talk to it and it talks back.*
-- **Phase 7** — ui-web control plane (chat, tasks, permissions, system status)
+- **Phase 7** — ui-web control plane (chat, tasks, permissions, system status) ✅
   *You open a browser and control everything from your phone.*
-- **Phase 8** — Signed updates with A/B rootfs rollback
-  *It updates itself and can't be bricked.*
+- **Phase 8** — Signed OTA updates with A/B rootfs rollback via RAUC ✅
+  *It updates itself over the network and can't be bricked.*
 - **Phase 9** — OCI container isolation for third-party tools
   *Anyone can write a tool and it can't escape its sandbox.*
 - **Phase 10** — Hardening, integration tests, v0.1 acceptance criteria
@@ -87,10 +91,15 @@ All IPC via D-Bus (control) + Unix domain sockets (streaming). Every service run
 # On build host (Lenovo Yoga)
 cd ~/agentos/aos && git pull
 cd ~/agentos && source poky/oe-init-build-env build
+
+# Full SD card image (for first flash)
 bitbake agentos-image-minimal
+
+# OTA update bundle (for over-the-network updates)
+bitbake agentos-bundle
 ```
 
-## Flash
+## Flash (first time only)
 
 ```bash
 # Find SD card device
@@ -101,46 +110,55 @@ bzcat ~/agentos/build/tmp/deploy/images/raspberrypi5/agentos-image-minimal-raspb
   | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
+## OTA Update (no SD card swap)
+
+```bash
+# Copy bundle to Pi
+scp ~/agentos/build/tmp/deploy/images/raspberrypi5/agentos-bundle-raspberrypi5-*.raucb root@192.168.1.44:/tmp/
+
+# Install (writes to inactive slot)
+ssh root@192.168.1.44 "rauc install /tmp/agentos-bundle-raspberrypi5-*.raucb"
+
+# Reboot into new slot
+ssh root@192.168.1.44 "reboot"
+
+# Verify new slot is active
+ssh root@192.168.1.44 "rauc status"
+```
+
 ## Verify
 
 ```bash
 ssh root@192.168.1.44
 
-# 1. All 13 services running
-systemctl list-units --type=service | grep -E 'monitord|auditor|policy|brokerd|dispatchd|agentd|inference|taskd|model-manager|voice-pipeline|ui-web'
-
-# 2. Health checks
-for svc in SysMonitord Auditor PolicyEngine AudioBrokerd FsBrokerd NetBrokerd BrokerDispatchd InferenceRouterd ModelManagerd Agentd Taskd VoicePipelined; do
-  echo -n "$svc: "
-  busctl call org.agentos.$svc /org/agentos/$svc org.agentos.$svc Health
+# 1. All 14 services running
+for svc in sys-monitord auditor policy-engine audio-brokerd fs-brokerd net-brokerd \
+  broker-dispatchd update-managerd agentd inference-routerd model-managerd taskd \
+  voice-pipelined ui-web; do
+  printf "%-20s %s\n" "$svc" "$(systemctl is-active $svc)"
 done
 
-# 3. Set your Anthropic API key
+# 2. RAUC slot status
+rauc status
+
+# 3. Web UI (from any browser on same network)
+# http://192.168.1.44:8080
+
+# 4. Set your Anthropic API key
 vi /etc/agentos/inference.conf   # set cloud.api_key
 busctl call org.agentos.InferenceRouterd /org/agentos/InferenceRouterd org.agentos.InferenceRouterd ReloadConfig
 
-# 4. Chat with the agent (real LLM)
+# 5. Chat with the agent (real LLM)
 busctl call org.agentos.Agentd /org/agentos/Agentd org.agentos.Agentd Chat ss "" "Hello, what can you do?"
 
-# 5. Voice pipeline: push-to-talk
+# 6. Voice pipeline: push-to-talk
 busctl call org.agentos.VoicePipelined /org/agentos/VoicePipelined org.agentos.VoicePipelined PushToTalk
 # (speak into mic)
 busctl call org.agentos.VoicePipelined /org/agentos/VoicePipelined org.agentos.VoicePipelined Release
-# (hear response through speaker)
 
-# 6. Check voice pipeline stats
-busctl call org.agentos.VoicePipelined /org/agentos/VoicePipelined org.agentos.VoicePipelined GetStats
-
-# 7. List audio devices
-busctl call org.agentos.AudioBrokerd /org/agentos/AudioBrokerd org.agentos.AudioBrokerd ListDevices
-
-# 8. BLE: scan and connect headset
-busctl call org.agentos.AudioBrokerd /org/agentos/AudioBrokerd org.agentos.AudioBrokerd ScanBLE i 10
-busctl call org.agentos.AudioBrokerd /org/agentos/AudioBrokerd org.agentos.AudioBrokerd ConnectBLE s "/org/bluez/hci0/dev_XX_XX_XX_XX_XX_XX"
-
-# 9. Check installed models
+# 7. Check installed models
 busctl call org.agentos.ModelManagerd /org/agentos/ModelManagerd org.agentos.ModelManagerd ListModels
 
-# 10. Check audit log
+# 8. Check audit log
 busctl call org.agentos.Auditor /org/agentos/Auditor org.agentos.Auditor Query ssi "" "" 10
 ```

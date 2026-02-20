@@ -646,39 +646,56 @@ Third-party tools run in OCI containers with:
 
 ---
 
-## 13) Update System (v0.1)
+## 13) Update System (v0.1) — Implemented
 
-### 13.1 Requirements
+### 13.1 Implementation
 
-- signed OS images
-- rollback support
-- atomic upgrade
+- **RAUC** (Robust Auto-Update Controller) with A/B rootfs and signed bundles
+- **U-Boot** bootloader backend with RAUC-aware boot script
+- **Partition layout**: boot (vfat 100MB), rootfsA (ext4 2GB), rootfsB (ext4 2GB), data (ext4 4GB)
+- **Persistent /data partition**: configs, models, logs, and RAUC state survive rootfs updates
+- **Bundle signing**: self-signed CA + signing keypair, RAUC verifies bundle signatures before install
 
-### 13.2 Preferred implementation
+### 13.2 Boot script (A/B slot selection)
 
-- A/B rootfs or snapshot-based scheme
-- separate persistent state partition
+The U-Boot boot script (`boot.cmd.in`) implements RAUC slot selection:
 
-### 13.3 Agent state during updates
+1. Reads `BOOT_ORDER`, `BOOT_A_LEFT`, `BOOT_B_LEFT` from U-Boot environment
+2. Selects first slot with remaining boot attempts, decrements counter
+3. Appends `root=/dev/mmcblk0p2` or `p3` and `rauc.slot=A` or `B` to kernel bootargs
+4. On no valid slot: resets counters and reboots (recovery)
 
-Before applying an update:
+### 13.3 update-managerd service
 
-1. `agentd` receives a `PrepareForUpdate` D-Bus signal.
-2. `agentd` persists all session state to the persistent partition.
-3. `taskd` checkpoints all running tasks.
-4. `agentd` confirms readiness via `ReadyForUpdate` signal.
-5. Update is applied; system reboots into new rootfs.
-6. On boot, `agentd` and `taskd` restore state from checkpoint.
+D-Bus service (`org.agentos.UpdateManagerd`) wrapping RAUC's API:
 
-If `agentd` does not confirm within 30 seconds, the update is deferred and a `update.deferred` audit event is emitted.
+- **Install**: triggers async bundle installation, tracks progress via signals
+- **MarkGood**: marks current slot as good (prevents rollback)
+- **Auto mark-good**: 60 seconds after boot, checks Health() on all 13 other services; if all healthy, marks slot good automatically
+- **Rollback detection**: compares booted slot vs expected slot file (`/data/rauc/expected-slot`); emits `update.rollback` audit event if mismatch detected
 
-### 13.4 Audit events
+### 13.4 OTA workflow
 
-- update downloaded
-- update verified
-- update applied
-- update deferred (with reason)
-- rollback triggered
+```
+edit on Mac → push → pull on Yoga → bitbake agentos-bundle →
+scp .raucb to Pi → rauc install → reboot → boots new slot
+```
+
+### 13.5 Persistent data (bind mounts)
+
+`agentos-data-mounts` oneshot service runs before D-Bus, bind-mounting:
+
+- `/data/agentos/log` → `/var/log/agentos`
+- `/data/agentos/data` → `/var/lib/agentos/data`
+- `/data/agentos/models` → `/var/lib/agentos/models`
+- `/data/agentos/config` → `/etc/agentos`
+- `/data/rauc` — RAUC status and expected slot tracking
+
+### 13.6 Audit events
+
+- `update.verified` — bundle signature verified during install
+- `update.applied` — install completed, new slot written
+- `update.rollback` — booted slot differs from expected (boot counter exhausted)
 
 ---
 
@@ -686,9 +703,12 @@ If `agentd` does not confirm within 30 seconds, the update is deferred and a `up
 
 ### 14.1 Layers
 
-- `meta-hw-rpi5` (BSP)
-- `meta-agentos-core` (base OS, brokers, policy engine, sys-monitord, auditor)
-- `meta-agentos-agent` (agent runtime, tools, inference-routerd, UI)
+- `meta-raspberrypi` (BSP — upstream community layer)
+- `meta-agentos-core` (base OS, brokers, policy engine, sys-monitord, auditor, update-managerd, data-mounts)
+- `meta-agentos-agent` (agent runtime, tools, inference-routerd, voice pipeline, UI)
+- `meta-agentos-bsp-rpi` (Pi-specific RAUC plumbing: A/B partition layout, boot script, fstab, bundle recipe)
+- `meta-rauc` (RAUC update framework — upstream)
+- `meta-lts-mixins` (U-Boot for Pi 5 — upstream)
 
 ### 14.2 Images
 
@@ -745,17 +765,19 @@ A v0.1 system is complete when all of the following acceptance criteria pass:
 
 ```
 ui-web
-  └── agentd
-        ├── broker-dispatchd
-        │     ├── policy-engine
-        │     ├── audio-brokerd
-        │     ├── fs-brokerd
-        │     └── net-brokerd
-        ├── inference-routerd
-        │     ├── net-brokerd (for cloud)
-        │     ├── sys-monitord (for routing decisions)
-        │     └── model-managerd (for local model inventory)
-        └── taskd
+  ├── agentd
+  │     ├── broker-dispatchd
+  │     │     ├── policy-engine
+  │     │     ├── audio-brokerd
+  │     │     ├── fs-brokerd
+  │     │     └── net-brokerd
+  │     ├── inference-routerd
+  │     │     ├── net-brokerd (for cloud)
+  │     │     ├── sys-monitord (for routing decisions)
+  │     │     └── model-managerd (for local model inventory)
+  │     └── taskd
+  └── update-managerd → RAUC (A/B rootfs)
+agentos-data-mounts (oneshot, Before=dbus.service; bind-mounts /data)
 auditor (receives signals from all services; no hard dependency)
 sys-monitord (independent; no dependencies on other agentos services)
 ```
@@ -778,11 +800,10 @@ sys-monitord (independent; no dependencies on other agentos services)
 | `network.egress` | `net-brokerd` | destination, principal, bytes |
 | `model.installed` | `model-managerd` | model ID, size, signature status |
 | `model.removed` | `model-managerd` | model ID |
-| `update.downloaded` | update service | image ID, size, signature status |
-| `update.verified` | update service | image ID |
-| `update.applied` | update service | image ID, previous image ID |
-| `update.deferred` | update service | reason |
-| `update.rollback` | update service | from image ID, to image ID, reason |
+| `update.downloaded` | `update-managerd` | source path, size |
+| `update.verified` | `update-managerd` | progress percentage |
+| `update.applied` | `update-managerd` | previous slot, new slot |
+| `update.rollback` | `update-managerd` | from slot, to slot, reason |
 | `system.thermal.critical` | `sys-monitord` | zone, temperature |
 | `system.memory.critical` | `sys-monitord` | available MB |
 | `service.health.changed` | any service | service, old status, new status |
