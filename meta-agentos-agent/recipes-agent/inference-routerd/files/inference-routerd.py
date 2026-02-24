@@ -556,8 +556,15 @@ class InferenceRouterService(dbus.service.Object):
             '--no-conversation',
         ]
 
+        # Apply GBNF grammar constraint if available
+        grammar = opts.get('grammar', 'chat')
+        grammar_file = '/etc/agentos/grammars/%s.gbnf' % grammar
+        if os.path.exists(grammar_file):
+            cmd.extend(['--grammar-file', grammar_file])
+
         timeout = opts.get('timeout', 30)
-        logger.info('llama.cpp: %s, %d tokens', model_path, max_tokens)
+        logger.info('llama.cpp: %s, %d tokens, grammar=%s',
+                     model_path, max_tokens, grammar)
 
         proc = subprocess.run(
             cmd, capture_output=True, text=True,

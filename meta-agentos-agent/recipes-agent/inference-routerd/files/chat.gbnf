@@ -1,0 +1,6 @@
+# GBNF grammar for constrained plain-text chat output.
+# Forces clean English sentences, prevents repetition loops and garbage.
+# Used by inference-routerd when invoking llama-cli for chat responses.
+
+root     ::= sentence ("." " " sentence)* "."? "\n"?
+sentence ::= [A-Za-z] [A-Za-z0-9 ,;:'!?\-\"()]*

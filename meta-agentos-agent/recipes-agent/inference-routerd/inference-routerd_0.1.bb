@@ -9,6 +9,8 @@ SRC_URI = " \
     file://org.agentos.InferenceRouterd.service \
     file://org.agentos.InferenceRouterd.conf \
     file://inference.conf \
+    file://chat.gbnf \
+    file://tool.gbnf \
 "
 
 S = "${WORKDIR}"
@@ -50,6 +52,11 @@ do_install() {
     # Install default inference config — readable by service user
     install -d ${D}${sysconfdir}/agentos
     install -m 0644 ${WORKDIR}/inference.conf ${D}${sysconfdir}/agentos/inference.conf
+
+    # Install GBNF grammar files for llama.cpp output constraints
+    install -d ${D}${sysconfdir}/agentos/grammars
+    install -m 0644 ${WORKDIR}/chat.gbnf ${D}${sysconfdir}/agentos/grammars/
+    install -m 0644 ${WORKDIR}/tool.gbnf ${D}${sysconfdir}/agentos/grammars/
 }
 
 FILES:${PN} += " \
@@ -57,6 +64,7 @@ FILES:${PN} += " \
     ${datadir}/dbus-1/system-services/org.agentos.InferenceRouterd.service \
     ${sysconfdir}/dbus-1/system.d/org.agentos.InferenceRouterd.conf \
     ${sysconfdir}/agentos/inference.conf \
+    ${sysconfdir}/agentos/grammars/ \
 "
 
 CONFFILES:${PN} = "${sysconfdir}/agentos/inference.conf"
