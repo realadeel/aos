@@ -15,6 +15,7 @@ StartLimitBurst=3
 StartLimitIntervalSec=30
 
 ProtectSystem=strict
+ReadWritePaths=/var/lib/agentos/data
 ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes

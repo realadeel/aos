@@ -20,7 +20,7 @@ USERADD_PARAM:${PN} = "-r -s /bin/false -d /nonexistent _agentd"
 SYSTEMD_SERVICE:${PN} = "agentd.service"
 SYSTEMD_AUTO_ENABLE = "enable"
 
-RDEPENDS:${PN} = "python3 python3-dbus python3-pygobject python3-json broker-dispatchd inference-routerd"
+RDEPENDS:${PN} = "python3 python3-dbus python3-pygobject python3-json python3-sqlite3 broker-dispatchd inference-routerd"
 
 do_install() {
     install -d ${D}${bindir}

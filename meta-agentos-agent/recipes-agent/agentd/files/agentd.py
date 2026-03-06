@@ -3,7 +3,7 @@
 
 Runs the agent loop: accepts prompts, calls the LLM via inference-routerd,
 invokes tools via broker-dispatchd, maintains session state, and manages
-multi-turn conversations.
+multi-turn conversations. Persistent memory via SQLite (FTS5 search).
 
 Spec §5.3: agentd is minimally privileged. All device access goes through
 broker-dispatchd. Tool calls emit tool.invoked and tool.completed audit
@@ -18,6 +18,10 @@ D-Bus interface: org.agentos.Agentd
     GetSession(session_id)      → JSON session with messages
     EndSession(session_id)      → bool
     GetStats()                  → JSON stats
+    SearchMemories(query)       → JSON array of matching memories
+    AddMemory(content, category)→ bool
+    ListMemories(limit)         → JSON array of recent memories
+    DeleteMemory(memory_id)     → bool
 """
 
 import dbus
@@ -25,6 +29,8 @@ import dbus.service
 import dbus.mainloop.glib
 from gi.repository import GLib
 import json
+import os
+import sqlite3
 import time
 import uuid
 import logging
@@ -36,6 +42,15 @@ logger = logging.getLogger('agentd')
 MAX_SESSION_MESSAGES = 100
 # Maximum concurrent sessions
 MAX_SESSIONS = 20
+# Persistent memory database (on /data partition, survives OTA)
+DB_PATH = '/var/lib/agentos/data/memory.db'
+# Flush dirty sessions to disk every 30 seconds
+FLUSH_INTERVAL_SECS = 30
+# Patterns that trigger automatic memory extraction from user messages
+REMEMBER_PATTERNS = [
+    'remember that', 'my name is', 'i prefer', 'i like',
+    'i always', 'i live', 'i work', 'call me',
+]
 
 # System prompt for the agent
 SYSTEM_PROMPT = (
@@ -136,6 +151,178 @@ class Session:
         return d
 
 
+class MemoryStore:
+    """SQLite-backed persistent memory for agent sessions and facts.
+
+    Stores conversation sessions, messages, and extracted memories
+    (facts/preferences) with FTS5 full-text search.
+    DB lives on /data partition and survives OTA updates.
+    """
+
+    def __init__(self, db_path=DB_PATH):
+        self._db_path = db_path
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        self._db = sqlite3.connect(db_path)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA foreign_keys=ON")
+        self._init_schema()
+        logger.info('memory store opened: %s', db_path)
+
+    def _init_schema(self):
+        """Create tables if they don't exist."""
+        self._db.executescript("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id TEXT PRIMARY KEY,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                active INTEGER DEFAULT 1,
+                tool_calls INTEGER DEFAULT 0,
+                llm_calls INTEGER DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(session_id),
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                timestamp REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_messages_session
+                ON messages(session_id, timestamp);
+            CREATE TABLE IF NOT EXISTS memories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content TEXT NOT NULL,
+                source_session TEXT,
+                category TEXT DEFAULT 'fact',
+                created_at REAL NOT NULL,
+                accessed_at REAL NOT NULL
+            );
+        """)
+        # FTS5 virtual table — created separately (can't use IF NOT EXISTS)
+        try:
+            self._db.execute(
+                "CREATE VIRTUAL TABLE memories_fts USING fts5("
+                "content, content=memories, content_rowid=id)")
+        except sqlite3.OperationalError:
+            pass  # already exists
+        self._db.commit()
+
+    def save_session(self, session):
+        """Persist a session's metadata and messages."""
+        c = self._db
+        c.execute(
+            "INSERT OR REPLACE INTO sessions "
+            "(session_id, created_at, updated_at, active, tool_calls, llm_calls) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (session.session_id, session.created_at, session.updated_at,
+             1 if session.active else 0, session.tool_calls, session.llm_calls))
+        # Delete existing messages and rewrite (simple, correct)
+        c.execute("DELETE FROM messages WHERE session_id = ?",
+                  (session.session_id,))
+        for msg in session.messages:
+            c.execute(
+                "INSERT INTO messages (session_id, role, content, timestamp) "
+                "VALUES (?, ?, ?, ?)",
+                (session.session_id, msg['role'], msg['content'],
+                 msg['timestamp']))
+        c.commit()
+
+    def load_sessions(self):
+        """Load all active sessions from disk. Returns dict of session_id→Session."""
+        sessions = {}
+        rows = self._db.execute(
+            "SELECT * FROM sessions WHERE active = 1 "
+            "ORDER BY updated_at DESC LIMIT ?", (MAX_SESSIONS,)).fetchall()
+        for row in rows:
+            s = Session(session_id=row['session_id'])
+            s.created_at = row['created_at']
+            s.updated_at = row['updated_at']
+            s.active = bool(row['active'])
+            s.tool_calls = row['tool_calls']
+            s.llm_calls = row['llm_calls']
+            # Load messages
+            msgs = self._db.execute(
+                "SELECT role, content, timestamp FROM messages "
+                "WHERE session_id = ? ORDER BY timestamp",
+                (row['session_id'],)).fetchall()
+            s.messages = [
+                {'role': m['role'], 'content': m['content'],
+                 'timestamp': m['timestamp']} for m in msgs]
+            sessions[s.session_id] = s
+        return sessions
+
+    def delete_session(self, session_id):
+        """Remove a session and its messages."""
+        self._db.execute("DELETE FROM messages WHERE session_id = ?",
+                         (session_id,))
+        self._db.execute("DELETE FROM sessions WHERE session_id = ?",
+                         (session_id,))
+        self._db.commit()
+
+    def add_memory(self, content, source_session=None, category='fact'):
+        """Store an extracted fact or preference."""
+        now = time.time()
+        c = self._db.execute(
+            "INSERT INTO memories (content, source_session, category, "
+            "created_at, accessed_at) VALUES (?, ?, ?, ?, ?)",
+            (content, source_session, category, now, now))
+        # Keep FTS index in sync
+        self._db.execute(
+            "INSERT INTO memories_fts(rowid, content) VALUES (?, ?)",
+            (c.lastrowid, content))
+        self._db.commit()
+        logger.info('memory stored: %s', content[:60])
+        return c.lastrowid
+
+    def search_memories(self, query, limit=5):
+        """FTS5 keyword search across memories."""
+        if not query or not query.strip():
+            return []
+        try:
+            rows = self._db.execute(
+                "SELECT m.id, m.content, m.category, m.created_at "
+                "FROM memories_fts f JOIN memories m ON f.rowid = m.id "
+                "WHERE memories_fts MATCH ? ORDER BY rank LIMIT ?",
+                (query, limit)).fetchall()
+            # Update accessed_at for returned memories
+            ids = [r['id'] for r in rows]
+            if ids:
+                placeholders = ','.join('?' * len(ids))
+                self._db.execute(
+                    "UPDATE memories SET accessed_at = ? WHERE id IN (%s)"
+                    % placeholders, [time.time()] + ids)
+                self._db.commit()
+            return [dict(r) for r in rows]
+        except sqlite3.OperationalError:
+            return []  # malformed query
+
+    def list_memories(self, limit=10):
+        """Get most recent memories."""
+        rows = self._db.execute(
+            "SELECT id, content, category, source_session, created_at "
+            "FROM memories ORDER BY created_at DESC LIMIT ?",
+            (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_memory(self, memory_id):
+        """Remove a memory by ID."""
+        self._db.execute(
+            "DELETE FROM memories_fts WHERE rowid = ?", (memory_id,))
+        self._db.execute(
+            "DELETE FROM memories WHERE id = ?", (memory_id,))
+        self._db.commit()
+
+    def session_count(self):
+        """Total sessions in DB."""
+        row = self._db.execute("SELECT COUNT(*) FROM sessions").fetchone()
+        return row[0] if row else 0
+
+    def memory_count(self):
+        """Total memories in DB."""
+        row = self._db.execute("SELECT COUNT(*) FROM memories").fetchone()
+        return row[0] if row else 0
+
+
 class AgentRuntime(dbus.service.Object):
     """D-Bus service hosting the agent runtime."""
 
@@ -148,13 +335,30 @@ class AgentRuntime(dbus.service.Object):
         self._bus_name = dbus.service.BusName(self.IFACE, bus)
         super().__init__(self._bus_name, '/org/agentos/Agentd')
 
-        self._sessions = {}  # session_id -> Session
+        # Persistent memory store (SQLite)
+        try:
+            self._memory = MemoryStore()
+        except Exception as e:
+            logger.error('failed to open memory store: %s', e)
+            self._memory = None
+
+        # Load sessions from disk (recover state after restart)
+        if self._memory:
+            self._sessions = self._memory.load_sessions()
+            logger.info('restored %d sessions from disk', len(self._sessions))
+        else:
+            self._sessions = {}
+
+        self._dirty_sessions = set()  # session IDs needing flush
         self._stats = {
             'total_chats': 0,
             'total_tool_calls': 0,
             'total_llm_calls': 0,
             'sessions_created': 0,
         }
+
+        # Periodic flush of dirty sessions to SQLite
+        GLib.timeout_add_seconds(FLUSH_INTERVAL_SECS, self._flush_sessions)
 
         logger.info('registered on D-Bus')
 
@@ -311,8 +515,19 @@ class AgentRuntime(dbus.service.Object):
         iface = dbus.Interface(proxy, 'org.agentos.InferenceRouterd')
 
         messages = session.get_anthropic_messages()
+
+        # Inject relevant memories into system prompt
+        system = SYSTEM_PROMPT
+        if self._memory and messages:
+            last_msg = messages[-1].get('content', '')
+            memories = self._memory.search_memories(last_msg, limit=3)
+            if memories:
+                memory_ctx = "\n\nThings you remember:\n" + "\n".join(
+                    "- %s" % m['content'] for m in memories)
+                system = SYSTEM_PROMPT + memory_ctx
+
         opts = {
-            'system': SYSTEM_PROMPT,
+            'system': system,
             'messages': messages,
             'max_tokens': 128,
             'grammar': 'chat',
@@ -412,6 +627,43 @@ class AgentRuntime(dbus.service.Object):
 
         return response
 
+    # ── Persistence ────────────────────────────────────────────
+
+    def _flush_sessions(self):
+        """Periodic callback: save dirty sessions to SQLite."""
+        if not self._memory or not self._dirty_sessions:
+            return True  # keep timer alive
+        for sid in list(self._dirty_sessions):
+            session = self._sessions.get(sid)
+            if session:
+                try:
+                    self._memory.save_session(session)
+                except Exception as e:
+                    logger.error('flush session %s: %s', sid, e)
+        self._dirty_sessions.clear()
+        return True  # keep timer alive
+
+    def _extract_memory(self, message, session_id):
+        """Check if user message contains something to remember."""
+        if not self._memory:
+            return
+        lower = message.lower()
+        for pattern in REMEMBER_PATTERNS:
+            if pattern in lower:
+                # Extract the fact (everything from the pattern onward)
+                idx = lower.index(pattern)
+                fact = message[idx:].strip()
+                # Clean up trailing punctuation for storage
+                fact = fact.rstrip('.!?')
+                if len(fact) > 10:  # skip trivially short matches
+                    self._memory.add_memory(fact, source_session=session_id,
+                                            category='fact')
+                    self._emit_audit('memory.stored', {
+                        'category': 'fact',
+                        'length': len(fact),
+                    })
+                return  # one extraction per message
+
     # ── D-Bus Methods ────────────────────────────────────────
 
     @dbus.service.method(IFACE, in_signature='', out_signature='sst')
@@ -445,6 +697,12 @@ class AgentRuntime(dbus.service.Object):
         session = Session()
         self._sessions[session.session_id] = session
         self._stats['sessions_created'] += 1
+        # Persist immediately
+        if self._memory:
+            try:
+                self._memory.save_session(session)
+            except Exception as e:
+                logger.error('save new session: %s', e)
         logger.info('new session: %s', session.session_id)
         return session.session_id
 
@@ -484,8 +742,14 @@ class AgentRuntime(dbus.service.Object):
         tool_calls_before = session.tool_calls
 
         try:
+            # Check for memory extraction triggers
+            self._extract_memory(message, session_id)
+
             response = self._run_agent_turn(session, message)
             tool_calls_made = session.tool_calls - tool_calls_before
+
+            # Mark session for periodic flush
+            self._dirty_sessions.add(session_id)
 
             return json.dumps({
                 'session_id': session_id,
@@ -524,6 +788,13 @@ class AgentRuntime(dbus.service.Object):
         session = self._sessions.get(session_id)
         if session:
             session.active = False
+            # Persist immediately
+            if self._memory:
+                try:
+                    self._memory.save_session(session)
+                except Exception as e:
+                    logger.error('save ended session: %s', e)
+            self._dirty_sessions.discard(session_id)
             logger.info('ended session: %s', session_id)
             return True
         return False
@@ -537,7 +808,51 @@ class AgentRuntime(dbus.service.Object):
         stats['total_sessions'] = len(self._sessions)
         stats['uptime_seconds'] = int(
             time.monotonic() - self._start_time)
+        if self._memory:
+            stats['persisted_sessions'] = self._memory.session_count()
+            stats['memories'] = self._memory.memory_count()
         return json.dumps(stats)
+
+    # ── Memory D-Bus Methods ──────────────────────────────────
+
+    @dbus.service.method(IFACE, in_signature='s', out_signature='s')
+    def SearchMemories(self, query):
+        """Search agent memories by keyword. Returns JSON array."""
+        if not self._memory:
+            return json.dumps([])
+        results = self._memory.search_memories(str(query), limit=10)
+        return json.dumps(results)
+
+    @dbus.service.method(IFACE, in_signature='ss', out_signature='b')
+    def AddMemory(self, content, category):
+        """Manually add a memory. Returns True on success."""
+        if not self._memory:
+            return False
+        content = str(content).strip()
+        category = str(category).strip() or 'fact'
+        if not content:
+            return False
+        self._memory.add_memory(content, category=category)
+        return True
+
+    @dbus.service.method(IFACE, in_signature='i', out_signature='s')
+    def ListMemories(self, limit):
+        """List recent memories. Returns JSON array."""
+        if not self._memory:
+            return json.dumps([])
+        limit = max(1, min(int(limit), 100))
+        return json.dumps(self._memory.list_memories(limit))
+
+    @dbus.service.method(IFACE, in_signature='i', out_signature='b')
+    def DeleteMemory(self, memory_id):
+        """Delete a memory by ID. Returns True on success."""
+        if not self._memory:
+            return False
+        try:
+            self._memory.delete_memory(int(memory_id))
+            return True
+        except Exception:
+            return False
 
 
 def main():
