@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.UiWeb
+Exec=/usr/bin/ui-web
+User=_ui-web
+SystemdService=ui-web.service

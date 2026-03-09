@@ -1,0 +1,5 @@
+# GBNF grammar for constrained plain-text chat output.
+# Only applied when explicitly requested via opts: {"grammar": "chat"}
+# Allows printable ASCII + common whitespace. Strips control chars and garbage.
+
+root ::= [ \x0a\x09]* [^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+ [ \x0a\x09]*

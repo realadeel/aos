@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.InferenceRouterd
+Exec=/usr/bin/inference-routerd
+User=_inference-router
+SystemdService=inference-routerd.service

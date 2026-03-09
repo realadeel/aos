@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.Taskd
+Exec=/usr/bin/taskd
+User=_taskd
+SystemdService=taskd.service

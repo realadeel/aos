@@ -1,0 +1,31 @@
+# Yocto build artifacts
+build/
+tmp/
+sstate-cache/
+downloads/
+cache/
+
+# Python
+*.pyc
+__pycache__/
+*.pyo
+
+# Private files
+SPEC.md
+.claude/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.code-workspace
+
+# Keys (generated outside repo)
+*.key.pem
+*.srl

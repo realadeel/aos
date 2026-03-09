@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.Auditor
+Exec=/usr/bin/auditor
+User=_auditor
+SystemdService=auditor.service

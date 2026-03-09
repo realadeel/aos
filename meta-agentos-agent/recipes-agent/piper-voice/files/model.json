@@ -1,0 +1,14 @@
+{
+    "name": "piper-en-amy",
+    "description": "Piper TTS English voice (Amy, low quality, fast)",
+    "capabilities": ["tts"],
+    "backend": "piper",
+    "model_path": "/var/lib/agentos/models/piper-en-amy/en_US-amy-low.onnx",
+    "config_path": "/var/lib/agentos/models/piper-en-amy/en_US-amy-low.onnx.json",
+    "priority": 5,
+    "language": "en",
+    "parameters": {
+        "output_format": "raw",
+        "sample_rate": 16000
+    }
+}

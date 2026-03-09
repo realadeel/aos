@@ -1,0 +1,53 @@
+# /etc/agentos/policies/default.yaml
+# AgentOS default policy — deny-by-default
+version: 1
+
+defaults:
+  action: deny
+
+rules:
+  - name: allow-agent-local-inference
+    match:
+      principal: "agent:*"
+      capability: "inference.local"
+    action: allow
+
+  - name: cloud-inference-requires-wifi
+    match:
+      principal: "agent:*"
+      capability: "inference.cloud"
+    conditions:
+      - device.network == wifi
+      - device.battery > 20
+    action: allow
+
+  - name: allow-agent-fs-read-tmp
+    match:
+      principal: "agent:*"
+      capability: "fs.read:/tmp/*"
+    action: allow
+
+  - name: allow-agent-task-create
+    match:
+      principal: "agent:*"
+      capability: "task.create"
+    action: allow
+
+  - name: allow-agent-task-control
+    match:
+      principal: "agent:*"
+      capability: "task.control"
+    action: allow
+
+  - name: deny-secret-data-to-cloud
+    match:
+      privacy_class: secret
+      capability: "inference.cloud"
+    action: deny
+
+  # Fallthrough: deny everything else (explicit for clarity)
+  - name: deny-all-fallthrough
+    match:
+      principal: "*"
+      capability: "*"
+    action: deny

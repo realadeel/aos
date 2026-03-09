@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.AudioBrokerd
+Exec=/usr/bin/audio-brokerd
+User=_audio-broker
+SystemdService=audio-brokerd.service

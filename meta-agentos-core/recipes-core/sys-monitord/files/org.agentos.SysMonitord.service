@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.SysMonitord
+Exec=/usr/bin/sys-monitord
+User=_sys-monitor
+SystemdService=sys-monitord.service

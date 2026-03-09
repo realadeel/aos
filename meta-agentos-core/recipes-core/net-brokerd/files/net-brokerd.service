@@ -1,0 +1,29 @@
+[Unit]
+Description=AgentOS Network Egress Broker
+After=dbus.service network-online.target
+Wants=dbus.service
+Requires=network-online.target
+
+[Service]
+Type=dbus
+BusName=org.agentos.NetBrokerd
+ExecStart=/usr/bin/net-brokerd
+User=_net-broker
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=3
+StartLimitIntervalSec=30
+
+# Sandboxing — this is the ONLY service with network egress
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

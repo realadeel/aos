@@ -1,0 +1,23 @@
+[project]
+name = "aos"
+version = "0.1.0"
+description = "aOS — agent-native operating system"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --tb=short"
+
+[tool.coverage.run]
+source = [
+    "meta-agentos-core/recipes-core/*/files",
+    "meta-agentos-agent/recipes-agent/*/files",
+]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true

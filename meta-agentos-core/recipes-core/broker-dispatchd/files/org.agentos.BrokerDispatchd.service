@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.BrokerDispatchd
+Exec=/usr/bin/broker-dispatchd
+User=_broker-dispatch
+SystemdService=broker-dispatchd.service

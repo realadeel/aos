@@ -1,0 +1,11 @@
+# AgentOS A/B partition layout for Raspberry Pi
+#
+# p1: /boot    (vfat)  — firmware, U-Boot, kernel, DTBs
+# p2: rootfsA  (ext4)  — active root filesystem
+# p3: rootfsB  (ext4)  — inactive slot (RAUC writes updates here)
+# p4: /data    (ext4)  — persistent state (configs, models, logs)
+
+part /boot --source bootimg-partition --ondisk mmcblk0 --fstype=vfat --label boot --active --align 4096 --size 100
+part / --source rootfs --ondisk mmcblk0 --fstype=ext4 --label rootfsA --align 4096 --size 2048
+part --ondisk mmcblk0 --fstype=ext4 --label rootfsB --align 4096 --size 2048
+part /data --ondisk mmcblk0 --fstype=ext4 --label data --align 4096 --size 4096

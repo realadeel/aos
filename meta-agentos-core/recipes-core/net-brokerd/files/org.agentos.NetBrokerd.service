@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.NetBrokerd
+Exec=/usr/bin/net-brokerd
+User=_net-broker
+SystemdService=net-brokerd.service

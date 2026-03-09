@@ -1,0 +1,28 @@
+[Unit]
+Description=AgentOS Capability Dispatch Broker
+After=dbus.service policy-engine.service audio-brokerd.service fs-brokerd.service net-brokerd.service
+Requires=policy-engine.service audio-brokerd.service fs-brokerd.service net-brokerd.service
+Wants=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.agentos.BrokerDispatchd
+ExecStart=/usr/bin/broker-dispatchd
+User=_broker-dispatch
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=3
+StartLimitIntervalSec=30
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

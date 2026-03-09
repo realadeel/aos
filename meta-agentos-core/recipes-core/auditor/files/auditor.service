@@ -1,0 +1,31 @@
+[Unit]
+Description=AgentOS Audit Log Service
+After=dbus.service
+Wants=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.agentos.Auditor
+ExecStart=/usr/bin/auditor
+User=_auditor
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=3
+StartLimitIntervalSec=30
+
+# Sandboxing — needs write access to /var/log/agentos/
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+SystemCallFilter=@system-service
+ReadWritePaths=/var/log/agentos
+LogsDirectory=agentos
+LogsDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target

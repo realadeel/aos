@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.ModelManagerd
+Exec=/usr/bin/model-managerd
+User=_model-manager
+SystemdService=model-managerd.service

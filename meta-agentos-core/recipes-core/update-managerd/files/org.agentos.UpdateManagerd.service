@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.UpdateManagerd
+Exec=/usr/bin/update-managerd
+User=_update-mgr
+SystemdService=update-managerd.service

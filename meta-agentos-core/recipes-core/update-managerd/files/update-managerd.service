@@ -1,0 +1,23 @@
+[Unit]
+Description=AgentOS Update Manager Service
+After=dbus.service rauc.service agentos-data-mounts.service
+Wants=dbus.service rauc.service
+
+[Service]
+Type=dbus
+BusName=org.agentos.UpdateManagerd
+ExecStart=/usr/bin/update-managerd
+User=_update-mgr
+Restart=on-failure
+RestartSec=5
+StartLimitBurst=3
+StartLimitIntervalSec=30
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ReadWritePaths=/data/rauc
+
+[Install]
+WantedBy=multi-user.target

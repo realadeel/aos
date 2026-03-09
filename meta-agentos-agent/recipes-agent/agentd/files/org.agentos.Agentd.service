@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.agentos.Agentd
+Exec=/usr/bin/agentd
+User=_agentd
+SystemdService=agentd.service
