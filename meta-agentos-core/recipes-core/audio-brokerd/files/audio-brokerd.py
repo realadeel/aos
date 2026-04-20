@@ -18,9 +18,11 @@ import dbus
 import dbus.service
 import dbus.mainloop.glib
 from gi.repository import GLib
+import grp
 import json
 import os
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -45,7 +47,7 @@ DEFAULT_VOLUME = 50
 AUDIO_SOCKET_DIR = '/run/agentos/audio'
 SAMPLE_RATE = 16000
 SAMPLE_FORMAT = 'S16_LE'
-CHANNELS = 1
+CHANNELS = 1  # Output channel count (mono) sent to voice pipeline
 # Bytes per second: 16000 samples * 2 bytes = 32000
 BYTES_PER_SECOND = SAMPLE_RATE * 2 * CHANNELS
 
@@ -64,6 +66,9 @@ class AudioStreamer:
         self.running = False
         self.bytes_transferred = 0
         self.started_at = None
+        self._startup_event = None
+        self._startup_error = ''
+        self._stderr_output = ''
 
     def start(self):
         """Start the streamer: create socket, launch subprocess, bridge."""
@@ -75,12 +80,21 @@ class AudioStreamer:
         self.server_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server_sock.bind(self.socket_path)
         os.chmod(self.socket_path, 0o660)
+        # Set socket group to 'audio' so voice-pipelined can connect
+        try:
+            audio_gid = grp.getgrnam('audio').gr_gid
+            os.chown(self.socket_path, -1, audio_gid)
+        except (KeyError, OSError):
+            pass
         self.server_sock.listen(1)
         self.server_sock.settimeout(10)  # timeout for accept
 
         self.running = True
         self.started_at = time.monotonic()
         self.bytes_transferred = 0
+        self._startup_event = threading.Event()
+        self._startup_error = ''
+        self._stderr_output = ''
 
         if self.direction == 'capture':
             self.thread = threading.Thread(target=self._capture_loop,
@@ -89,6 +103,44 @@ class AudioStreamer:
             self.thread = threading.Thread(target=self._playback_loop,
                                            daemon=True)
         self.thread.start()
+
+        if self._startup_event.wait(timeout=2) and self._startup_error:
+            self.stop()
+            raise RuntimeError(self._startup_error)
+
+    def _signal_startup(self, error=''):
+        """Record the subprocess startup result exactly once."""
+        if error and not self._startup_error:
+            self._startup_error = str(error)
+        if self._startup_event and not self._startup_event.is_set():
+            self._startup_event.set()
+
+    def _read_process_stderr(self):
+        """Read and cache subprocess stderr once it has exited."""
+        if self._stderr_output or not self.process or self.process.poll() is None:
+            return self._stderr_output
+        try:
+            if self.process.stderr is None:
+                return ''
+            stderr = self.process.stderr.read() or b''
+            if isinstance(stderr, bytes):
+                stderr = stderr.decode('utf-8', errors='replace')
+            self._stderr_output = stderr.strip()
+        except Exception:
+            self._stderr_output = ''
+        return self._stderr_output
+
+    def _log_process_exit(self, name):
+        """Log stderr from arecord/aplay when the subprocess exits abnormally."""
+        if not self.process or self.process.poll() is None:
+            return
+        stderr = self._read_process_stderr()
+        if self.process.returncode not in (0, -15):
+            if stderr:
+                logger.error('%s exited rc=%d: %s',
+                             name, self.process.returncode, stderr[:500])
+            else:
+                logger.error('%s exited rc=%d', name, self.process.returncode)
 
     def stop(self):
         """Stop the streamer."""
@@ -119,21 +171,72 @@ class AudioStreamer:
         self.server_sock = None
 
     def _capture_loop(self):
-        """Capture: arecord → subprocess stdout → Unix socket."""
+        """Capture: arecord -> subprocess stdout -> Unix socket.
+
+        For multi-channel USB interfaces (e.g. Focusrite Scarlett), captures
+        stereo via plughw (ALSA handles format/rate conversion in C), then
+        extracts channel 1 and applies gain correction for 24-bit devices
+        whose S32->S16 conversion loses dynamic range.
+        """
         try:
-            # Launch arecord
+            # Probe if the hw device is multi-channel (needs stereo capture)
+            multichannel = False
+            if self.device.startswith('plughw:'):
+                hw_device = self.device.replace('plughw:', 'hw:')
+                try:
+                    probe = subprocess.run(
+                        ['arecord', '-D', hw_device, '--dump-hw-params'],
+                        capture_output=True, text=True, timeout=5)
+                    dump = probe.stderr + probe.stdout
+                    for line in dump.splitlines():
+                        if line.strip().startswith('CHANNELS:'):
+                            parts = line.strip().split()
+                            if len(parts) >= 2:
+                                try:
+                                    if int(parts[1]) > 2:
+                                        multichannel = True
+                                except ValueError:
+                                    pass
+                        if line.strip().startswith('FORMAT:') and 'S32_LE' in line:
+                            multichannel = True  # needs gain correction
+                except Exception:
+                    pass
+
+            if multichannel:
+                # Stereo capture via plughw (ALSA converts S32→S16 and
+                # resamples 48→16kHz in C — fast). Then extract ch1 in
+                # Python and apply x256 gain to fix plughw's broken
+                # S32→S16 conversion (it does >>16 but 24-bit devices
+                # put audio in upper 24 bits, so we lose 8 bits).
+                hw_device = self.device
+                cap_ch = 2
+                logger.info('stereo+gain capture from %s (multichannel)',
+                            hw_device)
+            else:
+                hw_device = self.device
+                cap_ch = CHANNELS
+
             cmd = [
-                'arecord', '-D', self.device,
+                'arecord', '-D', hw_device,
                 '-f', SAMPLE_FORMAT,
                 '-r', str(SAMPLE_RATE),
-                '-c', str(CHANNELS),
+                '-c', str(cap_ch),
                 '-t', 'raw',
                 '--buffer-size', '4096',
             ]
             logger.info('capture starting: %s', ' '.join(cmd))
             self.process = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL)
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE)
+            time.sleep(0.1)
+            if self.process.poll() is not None:
+                err = self._read_process_stderr() or 'arecord exited immediately'
+                logger.error('capture startup failed on %s: %s',
+                             self.device, err[:500])
+                self._signal_startup(err)
+                return
+            self._signal_startup()
 
             # Wait for a client to connect
             try:
@@ -143,20 +246,44 @@ class AudioStreamer:
                 self.stop()
                 return
 
-            # Stream audio data from arecord to the socket
-            while self.running and self.process.poll() is None:
-                data = self.process.stdout.read(3200)  # 100ms of audio
-                if not data:
-                    break
-                try:
-                    self.client_sock.sendall(data)
-                    self.bytes_transferred += len(data)
-                except (BrokenPipeError, ConnectionError):
-                    break
+            if multichannel:
+                # Stereo S16_LE at 16kHz via plughw. Extract ch1 and
+                # apply x256 gain. plughw's S32→S16 does >>16 which
+                # loses 8 bits on 24-bit devices. x256 (<<8) restores
+                # the full dynamic range.
+                GAIN = 256
+                while self.running and self.process.poll() is None:
+                    data = self.process.stdout.read(6400)  # 100ms stereo
+                    if not data:
+                        break
+                    stereo = struct.unpack('<%dh' % (len(data) // 2), data)
+                    ch1 = stereo[0::2]
+                    # Apply gain with clipping protection
+                    ch1 = [max(-32767, min(32767, s * GAIN))
+                           for s in ch1]
+                    mono = struct.pack('<%dh' % len(ch1), *ch1)
+                    try:
+                        self.client_sock.sendall(mono)
+                        self.bytes_transferred += len(mono)
+                    except (BrokenPipeError, ConnectionError):
+                        break
+            else:
+                # Simple passthrough for S16_LE mono devices
+                while self.running and self.process.poll() is None:
+                    data = self.process.stdout.read(3200)  # 100ms
+                    if not data:
+                        break
+                    try:
+                        self.client_sock.sendall(data)
+                        self.bytes_transferred += len(data)
+                    except (BrokenPipeError, ConnectionError):
+                        break
 
         except Exception as e:
+            self._signal_startup(str(e))
             logger.error('capture error: %s', e)
         finally:
+            self._log_process_exit('arecord')
             logger.info('capture stopped (%d bytes)',
                         self.bytes_transferred)
 
@@ -174,8 +301,17 @@ class AudioStreamer:
             ]
             logger.info('playback starting: %s', ' '.join(cmd))
             self.process = subprocess.Popen(
-                cmd, stdin=subprocess.PIPE,
-                stderr=subprocess.DEVNULL)
+                cmd,
+                stdin=subprocess.PIPE,
+                stderr=subprocess.PIPE)
+            time.sleep(0.1)
+            if self.process.poll() is not None:
+                err = self._read_process_stderr() or 'aplay exited immediately'
+                logger.error('playback startup failed on %s: %s',
+                             self.device, err[:500])
+                self._signal_startup(err)
+                return
+            self._signal_startup()
 
             # Wait for a client to connect
             try:
@@ -201,6 +337,7 @@ class AudioStreamer:
                     break
 
         except Exception as e:
+            self._signal_startup(str(e))
             logger.error('playback error: %s', e)
         finally:
             # Close aplay stdin to let it drain
@@ -209,6 +346,7 @@ class AudioStreamer:
                     self.process.stdin.close()
                 except Exception:
                     pass
+            self._log_process_exit('aplay')
             logger.info('playback stopped (%d bytes)',
                         self.bytes_transferred)
 

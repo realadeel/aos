@@ -24,6 +24,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import logging
 
@@ -43,6 +44,7 @@ CB_COOLDOWN_S = 120
 
 # Config file path
 CONFIG_FILE = '/etc/agentos/inference.conf'
+TTS_OUTPUT_DIR = '/run/agentos/tts'
 
 # Default config
 DEFAULT_CONFIG = {
@@ -624,24 +626,29 @@ class InferenceRouterService(dbus.service.Object):
         input_file = audio_path
         tmp_wav = None
         if audio_path.endswith('.raw') or audio_path.endswith('.pcm'):
-            tmp_wav = audio_path + '.wav'
+            tmp_wav = '/tmp/' + os.path.basename(audio_path) + '.wav'
             try:
-                subprocess.run([
-                    'ffmpeg', '-y', '-f', 's16le', '-ar', '16000', '-ac', '1',
-                    '-i', audio_path, tmp_wav,
-                ], capture_output=True, timeout=10)
+                import struct as _struct
+                raw_data = open(audio_path, 'rb').read()
+                sample_rate = 16000
+                num_channels = 1
+                bits_per_sample = 16
+                byte_rate = sample_rate * num_channels * bits_per_sample // 8
+                block_align = num_channels * bits_per_sample // 8
+                data_size = len(raw_data)
+                with open(tmp_wav, 'wb') as wf:
+                    wf.write(b'RIFF')
+                    wf.write(_struct.pack('<I', 36 + data_size))
+                    wf.write(b'WAVEfmt ')
+                    wf.write(_struct.pack('<IHHIIHH', 16, 1, num_channels,
+                             sample_rate, byte_rate, block_align,
+                             bits_per_sample))
+                    wf.write(b'data')
+                    wf.write(_struct.pack('<I', data_size))
+                    wf.write(raw_data)
                 input_file = tmp_wav
-            except FileNotFoundError:
-                # No ffmpeg — try sox
-                try:
-                    subprocess.run([
-                        'sox', '-r', '16000', '-b', '16', '-e', 'signed-integer',
-                        '-c', '1', '-t', 'raw', audio_path, tmp_wav,
-                    ], capture_output=True, timeout=10)
-                    input_file = tmp_wav
-                except FileNotFoundError:
-                    # Neither available — try passing raw anyway
-                    pass
+            except Exception as e:
+                logger.warning('raw->wav conversion failed: %s', e)
 
         # Build whisper-cli command
         cmd = [
@@ -711,7 +718,7 @@ class InferenceRouterService(dbus.service.Object):
         if not output_path:
             fd, output_path = tempfile.mkstemp(
                 suffix='.raw', prefix='tts_',
-                dir='/run/agentos/utterances')
+                dir=TTS_OUTPUT_DIR)
             os.close(fd)
 
         # Build piper command (reads text from stdin, writes audio to stdout)
@@ -726,7 +733,7 @@ class InferenceRouterService(dbus.service.Object):
         logger.info('piper: %s, text=%d chars', model_path, len(text))
 
         proc = subprocess.run(
-            cmd, input=text, capture_output=True, text=False,
+            cmd, input=text.encode('utf-8'), capture_output=True,
             timeout=opts.get('timeout', 60))
 
         if proc.returncode != 0:
@@ -780,17 +787,20 @@ class InferenceRouterService(dbus.service.Object):
             'yes' if has_key else 'NO'))
         return ('healthy', details, uptime)
 
-    @dbus.service.method(IFACE, in_signature='sss', out_signature='s')
-    def Infer(self, request_type, prompt, opts_json):
+    @dbus.service.method(IFACE, in_signature='sss', out_signature='s',
+                         async_callbacks=('reply_handler', 'error_handler'))
+    def Infer(self, request_type, prompt, opts_json,
+              reply_handler, error_handler):
         """Submit an inference request.
+
+        Runs asynchronously in a worker thread so subprocess.run() doesn't
+        block the GLib main loop (which would cause the D-Bus daemon to
+        kill the connection after 25s).
 
         Args:
             request_type: "llm", "asr", "tts", or "embed"
             prompt: the input text/data
             opts_json: JSON options {model, max_tokens, system, messages}
-
-        Returns:
-            JSON: {backend, status, response, route_decision, ...}
         """
         self._stats['total_requests'] += 1
         request_type = str(request_type)
@@ -801,45 +811,70 @@ class InferenceRouterService(dbus.service.Object):
         except (json.JSONDecodeError, TypeError):
             opts = {}
 
-        # Decide route
-        backend, reason_codes = self._decide_route(request_type, opts)
-        metrics = self._get_sys_metrics()
+        def _do_infer():
+            try:
+                # Decide route
+                backend, reason_codes = self._decide_route(request_type, opts)
+                metrics = self._get_sys_metrics()
 
-        # Emit routing audit event (spec §8.3)
-        self._emit_audit('inference.route.selected', {
-            'backend': backend,
-            'request_type': request_type,
-            'reason_codes': reason_codes,
-            'sys_monitor_snapshot': {
-                'cpu': metrics['cpu_percent'],
-                'thermal': metrics['thermal_max_c'],
-                'ram_available_mb': metrics['available_ram_mb'],
-                'battery': metrics['battery_percent'],
-            },
-        })
+                # Emit routing audit event (spec §8.3)
+                self._emit_audit('inference.route.selected', {
+                    'backend': backend,
+                    'request_type': request_type,
+                    'reason_codes': reason_codes,
+                    'sys_monitor_snapshot': {
+                        'cpu': metrics['cpu_percent'],
+                        'thermal': metrics['thermal_max_c'],
+                        'ram_available_mb': metrics['available_ram_mb'],
+                        'battery': metrics['battery_percent'],
+                    },
+                })
 
-        # Execute — with fallback from local to cloud on failure
-        if backend == 'local':
-            self._stats['local_routes'] += 1
-            result = self._do_local_inference(request_type, prompt, opts)
+                # Execute — with fallback from local to cloud on failure
+                if backend == 'local':
+                    self._stats['local_routes'] += 1
+                    result = self._do_local_inference(
+                        request_type, prompt, opts)
 
-            # Fallback to cloud if local failed and cloud is available
-            if result.get('status') == 'error':
-                cloud_cfg = self._config.get('cloud', {})
-                has_cloud_key = bool(cloud_cfg.get('api_key'))
-                if has_cloud_key and not self._circuit_breaker.is_open:
-                    local_error = result.get('error', '')
-                    logger.warning('local failed (%s), falling back to cloud',
-                                   local_error)
+                    # Fallback to cloud if local failed and cloud available
+                    if result.get('status') == 'error':
+                        cloud_cfg = self._config.get('cloud', {})
+                        has_cloud_key = bool(cloud_cfg.get('api_key'))
+                        if (has_cloud_key and
+                                not self._circuit_breaker.is_open):
+                            local_error = result.get('error', '')
+                            logger.warning(
+                                'local failed (%s), falling back to cloud',
+                                local_error)
+                            self._stats['cloud_routes'] += 1
+                            result = self._do_cloud_inference(
+                                request_type, prompt, opts)
+                            result['fallback_from'] = 'local'
+                            result['local_error'] = local_error
+                            backend = 'cloud'
+                            reason_codes.append(
+                                'local_failed_fallback_cloud')
+
+                            if result.get('status') == 'error':
+                                opened = (self._circuit_breaker
+                                          .record_failure())
+                                self._stats['failures'] += 1
+                                if opened:
+                                    self._emit_audit(
+                                        'inference.circuit_breaker.open', {
+                                            'backend': 'cloud',
+                                            'failure_count':
+                                                CB_FAILURE_THRESHOLD,
+                                            'cooldown_seconds':
+                                                CB_COOLDOWN_S,
+                                        })
+                            else:
+                                self._circuit_breaker.record_success()
+                else:
                     self._stats['cloud_routes'] += 1
                     result = self._do_cloud_inference(
                         request_type, prompt, opts)
-                    result['fallback_from'] = 'local'
-                    result['local_error'] = local_error
-                    backend = 'cloud'
-                    reason_codes.append('local_failed_fallback_cloud')
 
-                    # Circuit breaker tracking for fallback cloud call
                     if result.get('status') == 'error':
                         opened = self._circuit_breaker.record_failure()
                         self._stats['failures'] += 1
@@ -852,32 +887,29 @@ class InferenceRouterService(dbus.service.Object):
                                 })
                     else:
                         self._circuit_breaker.record_success()
-        else:
-            self._stats['cloud_routes'] += 1
-            result = self._do_cloud_inference(request_type, prompt, opts)
 
-            # Circuit breaker tracking
-            if result.get('status') == 'error':
-                opened = self._circuit_breaker.record_failure()
-                self._stats['failures'] += 1
-                if opened:
-                    self._emit_audit('inference.circuit_breaker.open', {
-                        'backend': 'cloud',
-                        'failure_count': CB_FAILURE_THRESHOLD,
-                        'cooldown_seconds': CB_COOLDOWN_S,
-                    })
-            else:
-                self._circuit_breaker.record_success()
+                result['route_decision'] = {
+                    'backend': backend,
+                    'reason_codes': reason_codes,
+                }
 
-        result['route_decision'] = {
-            'backend': backend,
-            'reason_codes': reason_codes,
-        }
+                logger.info('%s -> %s (%s)',
+                            request_type, backend,
+                            ', '.join(reason_codes))
 
-        logger.info('%s -> %s (%s)',
-                     request_type, backend, ', '.join(reason_codes))
+                GLib.idle_add(reply_handler, json.dumps(result))
 
-        return json.dumps(result)
+            except Exception as e:
+                logger.error('Infer thread error: %s', e)
+                error_result = json.dumps({
+                    'status': 'error',
+                    'error': str(e),
+                    'response': '',
+                })
+                GLib.idle_add(reply_handler, error_result)
+
+        t = threading.Thread(target=_do_infer, daemon=True)
+        t.start()
 
     @dbus.service.method(IFACE, in_signature='', out_signature='s')
     def GetStats(self):

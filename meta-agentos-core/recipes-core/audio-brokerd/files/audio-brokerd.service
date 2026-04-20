@@ -17,7 +17,7 @@ StartLimitIntervalSec=30
 
 # Runtime directory for Unix audio sockets
 RuntimeDirectory=agentos/audio
-RuntimeDirectoryMode=0770
+RuntimeDirectoryMode=0755
 
 # Sandboxing — needs audio device access
 ProtectSystem=strict

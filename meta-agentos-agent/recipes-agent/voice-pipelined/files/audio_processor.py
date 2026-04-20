@@ -141,23 +141,28 @@ class EchoCanceller:
 
 
 class NoiseSuppressor:
-    """Noise suppression using SpeexDSP preprocessor.
-
-    Reduces background noise from the microphone signal.
-    When SpeexDSP is unavailable, falls back to passthrough.
-    """
+    """SpeexDSP preprocessor for denoise and automatic gain control."""
 
     def __init__(self, frame_size=FRAME_SAMPLES, noise_suppress_db=-25,
+                 denoise_enabled=True, agc_enabled=True, agc_level=16000,
                  enabled=True):
         """
         Args:
             frame_size: samples per frame
             noise_suppress_db: suppression level in dB (more negative = more)
+            denoise_enabled: enable noise suppression
+            agc_enabled: enable automatic gain control
+            agc_level: AGC target level (0-32768, default 16000 ~= -6dB)
             enabled: set False to force passthrough
         """
         self.frame_size = frame_size
         self._noise_suppress_db = noise_suppress_db
-        self._enabled = enabled and _speexdsp_available
+        self._denoise_enabled = denoise_enabled
+        self._agc_enabled = agc_enabled
+        self._agc_level = agc_level
+        self._enabled = (
+            enabled and _speexdsp_available and
+            (self._denoise_enabled or self._agc_enabled))
         self._state = None
 
         if self._enabled:
@@ -179,24 +184,46 @@ class NoiseSuppressor:
         if not self._state:
             raise RuntimeError('speex_preprocess_state_init returned NULL')
 
-        # Enable noise suppression
+        # Enable or disable noise suppression explicitly.
         SPEEX_PREPROCESS_SET_DENOISE = 0
-        val = ctypes.c_int(1)
+        val = ctypes.c_int(1 if self._denoise_enabled else 0)
         _speexdsp.speex_preprocess_ctl(
             ctypes.c_void_p(self._state),
             ctypes.c_int(SPEEX_PREPROCESS_SET_DENOISE),
             ctypes.byref(val))
 
-        # Set suppression level
-        SPEEX_PREPROCESS_SET_NOISE_SUPPRESS = 2
-        val = ctypes.c_int(self._noise_suppress_db)
-        _speexdsp.speex_preprocess_ctl(
-            ctypes.c_void_p(self._state),
-            ctypes.c_int(SPEEX_PREPROCESS_SET_NOISE_SUPPRESS),
-            ctypes.byref(val))
+        if self._denoise_enabled:
+            SPEEX_PREPROCESS_SET_NOISE_SUPPRESS = 2
+            val = ctypes.c_int(self._noise_suppress_db)
+            _speexdsp.speex_preprocess_ctl(
+                ctypes.c_void_p(self._state),
+                ctypes.c_int(SPEEX_PREPROCESS_SET_NOISE_SUPPRESS),
+                ctypes.byref(val))
 
-        logger.info('NS initialized (frame=%d, suppress=%ddB)',
-                     self.frame_size, self._noise_suppress_db)
+        # Enable AGC (automatic gain control)
+        if self._agc_enabled:
+            SPEEX_PREPROCESS_SET_AGC = 6
+            val = ctypes.c_int(1)
+            _speexdsp.speex_preprocess_ctl(
+                ctypes.c_void_p(self._state),
+                ctypes.c_int(SPEEX_PREPROCESS_SET_AGC),
+                ctypes.byref(val))
+
+            SPEEX_PREPROCESS_SET_AGC_LEVEL = 8
+            val = ctypes.c_float(float(self._agc_level))
+            _speexdsp.speex_preprocess_ctl(
+                ctypes.c_void_p(self._state),
+                ctypes.c_int(SPEEX_PREPROCESS_SET_AGC_LEVEL),
+                ctypes.byref(val))
+
+        logger.info(
+            'preprocessor initialized '
+            '(frame=%d, denoise=%s, suppress=%ddB, agc=%s, agc_level=%d)',
+            self.frame_size,
+            'on' if self._denoise_enabled else 'off',
+            self._noise_suppress_db,
+            'on' if self._agc_enabled else 'off',
+            self._agc_level)
 
     def process(self, frame):
         """Process a frame of audio, suppressing noise.
@@ -352,11 +379,16 @@ class AudioPipeline:
     Output: processed frames + VAD events.
     """
 
-    def __init__(self, aec_enabled=True, ns_enabled=True, vad_enabled=True,
-                 vad_aggressiveness=2):
+    def __init__(self, aec_enabled=True, ns_enabled=True, agc_enabled=True,
+                 vad_enabled=True, vad_aggressiveness=2,
+                 silence_pad_frames=50):
         self.aec = EchoCanceller(enabled=aec_enabled)
-        self.ns = NoiseSuppressor(enabled=ns_enabled)
-        self.vad = VoiceActivityDetector(aggressiveness=vad_aggressiveness)
+        self.ns = NoiseSuppressor(
+            denoise_enabled=ns_enabled,
+            agc_enabled=agc_enabled)
+        self.vad = VoiceActivityDetector(
+            aggressiveness=vad_aggressiveness,
+            silence_pad_frames=silence_pad_frames)
 
         self._frames_processed = 0
         self._speech_frames = 0

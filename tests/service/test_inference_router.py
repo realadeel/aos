@@ -291,6 +291,50 @@ class TestCircuitBreakerIntegration:
             dbus.Interface = orig_interface
 
 
+class TestLocalTts:
+    """Test Piper subprocess dispatch details."""
+
+    def test_run_piper_uses_shared_runtime_dir_and_utf8_input(
+            self, inference_routerd_mod, mock_bus, tmp_path, monkeypatch):
+        """TTS output should land in a shared runtime dir and stdin must be bytes."""
+        model_path = tmp_path / 'voice.onnx'
+        config_path = tmp_path / 'voice.onnx.json'
+        model_path.write_bytes(b'model')
+        config_path.write_text('{}')
+
+        router = inference_routerd_mod.InferenceRouterService(mock_bus)
+
+        mkstemp_call = {}
+        real_mkstemp = inference_routerd_mod.tempfile.mkstemp
+
+        def fake_mkstemp(*args, **kwargs):
+            mkstemp_call.update(kwargs)
+            return real_mkstemp(
+                suffix=kwargs['suffix'],
+                prefix=kwargs['prefix'],
+                dir=str(tmp_path))
+
+        proc = MagicMock()
+        proc.returncode = 0
+        proc.stdout = b'\x00\x01' * 1600
+        proc.stderr = b''
+
+        monkeypatch.setattr(inference_routerd_mod.tempfile, 'mkstemp',
+                            fake_mkstemp)
+        monkeypatch.setattr(inference_routerd_mod.subprocess, 'run',
+                            MagicMock(return_value=proc))
+
+        result = router._run_piper({
+            'model_path': str(model_path),
+            'config_path': str(config_path),
+        }, 'hello world', {})
+
+        assert result['status'] == 'ok'
+        assert mkstemp_call['dir'] == inference_routerd_mod.TTS_OUTPUT_DIR
+        assert (inference_routerd_mod.subprocess.run.call_args.kwargs['input']
+                == b'hello world')
+
+
 class TestConfigLoading:
     """Test config loading and merging."""
 

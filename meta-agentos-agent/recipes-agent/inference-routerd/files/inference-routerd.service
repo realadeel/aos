@@ -23,8 +23,10 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 SystemCallFilter=@system-service
+RuntimeDirectory=agentos/tts
+RuntimeDirectoryMode=0755
 ReadOnlyPaths=/etc/agentos
-ReadWritePaths=/run/agentos/utterances
+ReadWritePaths=/run/agentos/tts /run/agentos/utterances
 
 [Install]
 WantedBy=multi-user.target

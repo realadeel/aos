@@ -43,13 +43,13 @@ def _install_dbus_mocks():
         def __init__(self, *args, **kwargs):
             pass
 
-    def _mock_method(iface, in_signature='', out_signature=''):
+    def _mock_method(iface, in_signature='', out_signature='', **kwargs):
         """No-op decorator replacing @dbus.service.method."""
         def decorator(func):
             return func
         return decorator
 
-    def _mock_signal(iface, signature=''):
+    def _mock_signal(iface, signature='', **kwargs):
         """No-op decorator replacing @dbus.service.signal."""
         def decorator(func):
             return func
@@ -114,6 +114,18 @@ _MODULE_PATHS = {
         _REPO_ROOT,
         'meta-agentos-core/recipes-core/broker-dispatchd/files/'
         'broker-dispatchd.py'),
+    'audio_brokerd': os.path.join(
+        _REPO_ROOT,
+        'meta-agentos-core/recipes-core/audio-brokerd/files/'
+        'audio-brokerd.py'),
+    'audio_processor': os.path.join(
+        _REPO_ROOT,
+        'meta-agentos-agent/recipes-agent/voice-pipelined/files/'
+        'audio_processor.py'),
+    'voice_pipelined': os.path.join(
+        _REPO_ROOT,
+        'meta-agentos-agent/recipes-agent/voice-pipelined/files/'
+        'voice-pipelined.py'),
     'model_managerd': os.path.join(
         _REPO_ROOT,
         'meta-agentos-agent/recipes-agent/model-managerd/files/'
@@ -181,6 +193,24 @@ def inference_routerd_mod():
 def broker_dispatchd_mod():
     """Import and return the broker-dispatchd module."""
     return load_service_module('broker_dispatchd')
+
+
+@pytest.fixture
+def audio_brokerd_mod():
+    """Import and return the audio-brokerd module."""
+    return load_service_module('audio_brokerd')
+
+
+@pytest.fixture
+def audio_processor_mod():
+    """Import and return the audio processor module."""
+    return load_service_module('audio_processor')
+
+
+@pytest.fixture
+def voice_pipelined_mod():
+    """Import and return the voice-pipelined module."""
+    return load_service_module('voice_pipelined')
 
 
 @pytest.fixture

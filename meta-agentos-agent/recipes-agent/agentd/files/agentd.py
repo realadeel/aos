@@ -529,7 +529,7 @@ class AgentRuntime(dbus.service.Object):
         opts = {
             'system': system,
             'messages': messages,
-            'max_tokens': 128,
+            'max_tokens': 64,
             'grammar': 'chat',
         }
 
@@ -538,8 +538,7 @@ class AgentRuntime(dbus.service.Object):
         if messages:
             prompt = messages[-1].get('content', '')[:100]
 
-        result_json = iface.Infer('llm', prompt, json.dumps(opts))
-        result = json.loads(str(result_json))
+        result = self._call_inference(iface, 'llm', prompt, opts, timeout=120)
 
         session.llm_calls += 1
         self._stats['total_llm_calls'] += 1
@@ -549,6 +548,43 @@ class AgentRuntime(dbus.service.Object):
         else:
             error = result.get('error', 'unknown error')
             return '[inference error: %s]' % error
+
+    def _call_inference(self, iface, request_type, prompt, opts, timeout=120):
+        """Call inference-routerd without blocking agentd's main loop.
+
+        agentd itself is a D-Bus service. Waiting synchronously on another
+        D-Bus service from inside a method handler can block the GLib main
+        loop long enough for dbus-daemon to declare agentd unresponsive.
+        """
+        state = {
+            'result_json': None,
+            'error': None,
+        }
+        loop = GLib.MainLoop()
+
+        def _on_reply(result_json):
+            state['result_json'] = str(result_json)
+            loop.quit()
+
+        def _on_error(error):
+            state['error'] = error
+            loop.quit()
+
+        iface.Infer(
+            request_type,
+            prompt,
+            json.dumps(opts),
+            reply_handler=_on_reply,
+            error_handler=_on_error,
+            timeout=timeout)
+
+        if state['result_json'] is None and state['error'] is None:
+            loop.run()
+
+        if state['error'] is not None:
+            raise RuntimeError(str(state['error']))
+
+        return json.loads(state['result_json'])
 
     # ── Tool call parsing ────────────────────────────────────
 
