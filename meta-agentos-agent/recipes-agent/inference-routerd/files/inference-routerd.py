@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 import logging
+import uuid
 
 logging.basicConfig(level=logging.INFO, format='%(name)s: %(message)s')
 logger = logging.getLogger('inference-routerd')
@@ -60,6 +61,11 @@ DEFAULT_CONFIG = {
         'prefer_local': True,
         'cloud_timeout': 30,
     },
+    'cost': {
+        'currency': 'USD',
+        'input_per_million_tokens': None,
+        'output_per_million_tokens': None,
+    },
 }
 
 
@@ -68,6 +74,7 @@ def load_config(path=CONFIG_FILE):
     config = {
         'cloud': dict(DEFAULT_CONFIG['cloud']),
         'routing': dict(DEFAULT_CONFIG['routing']),
+        'cost': dict(DEFAULT_CONFIG['cost']),
     }
     if os.path.exists(path):
         try:
@@ -77,6 +84,8 @@ def load_config(path=CONFIG_FILE):
                 config['cloud'].update(user_conf['cloud'])
             if 'routing' in user_conf:
                 config['routing'].update(user_conf['routing'])
+            if 'cost' in user_conf:
+                config['cost'].update(user_conf['cost'])
             logger.info('loaded config from %s', path)
         except Exception as e:
             logger.error('failed to load config %s: %s', path, e)
@@ -152,6 +161,10 @@ class InferenceRouterService(dbus.service.Object):
             'cloud_routes': 0,
             'failures': 0,
             'cloud_tokens_used': 0,
+            'cloud_input_tokens': 0,
+            'cloud_output_tokens': 0,
+            'cloud_estimated_cost_usd': 0.0,
+            'policy_denials': 0,
         }
 
         cloud_cfg = self._config.get('cloud', {})
@@ -182,6 +195,135 @@ class InferenceRouterService(dbus.service.Object):
                 iface.LogEvent(json.dumps(event))
         except Exception:
             pass
+
+    def _call_policy(self, capability, metadata):
+        """Evaluate an inference capability against policy-engine."""
+        try:
+            proxy = self._get_proxy('org.agentos.PolicyEngine',
+                                    '/org/agentos/PolicyEngine')
+            if proxy is None:
+                return {
+                    'action': 'deny',
+                    'rule_name': '__policy_unavailable__',
+                    'constraints': {},
+                    'reason': 'policy-engine unreachable, deny-all',
+                }
+            iface = dbus.Interface(proxy, 'org.agentos.PolicyEngine')
+            result_json = iface.Evaluate(
+                'agent:default', capability, json.dumps(metadata))
+            return json.loads(str(result_json))
+        except Exception as e:
+            logger.error('policy evaluation failed: %s', e)
+            return {
+                'action': 'deny',
+                'rule_name': '__policy_error__',
+                'constraints': {},
+                'reason': 'policy evaluation error: %s' % e,
+            }
+
+    def _policy_metadata(self, request_id, request_type, backend, opts,
+                         metrics, reason_codes):
+        """Build policy metadata for an inference route decision."""
+        network_state = 'wifi' if metrics.get('network_up', True) else 'down'
+        return {
+            'request_id': request_id,
+            'request_type': request_type,
+            'backend': backend,
+            'purpose': opts.get('purpose', 'agent inference'),
+            'privacy_class': opts.get('privacy_class', 'private'),
+            'route_reasons': reason_codes,
+            'device': {
+                'network': network_state,
+                'battery': metrics.get('battery_percent', 100),
+                'cpu_percent': metrics.get('cpu_percent', 0),
+                'thermal_max_c': metrics.get('thermal_max_c', 0),
+                'available_ram_mb': metrics.get('available_ram_mb', 0),
+            },
+        }
+
+    def _authorize_backend(self, request_id, request_type, backend, opts,
+                           metrics, reason_codes):
+        """Return policy result for using a backend."""
+        capability = 'inference.%s' % backend
+        metadata = self._policy_metadata(
+            request_id, request_type, backend, opts, metrics, reason_codes)
+        policy_result = self._call_policy(capability, metadata)
+        self._emit_audit('inference.policy.decision', {
+            'request_id': request_id,
+            'capability': capability,
+            'backend': backend,
+            'request_type': request_type,
+            'action': policy_result.get('action', 'deny'),
+            'rule_name': policy_result.get('rule_name', ''),
+            'reason': policy_result.get('reason', ''),
+        })
+        return policy_result
+
+    def _estimate_cloud_cost(self, usage):
+        """Estimate cloud cost from configured per-million token rates."""
+        usage = usage or {}
+        cost_cfg = self._config.get('cost', {})
+        currency = cost_cfg.get('currency', 'USD')
+        input_rate = cost_cfg.get('input_per_million_tokens')
+        output_rate = cost_cfg.get('output_per_million_tokens')
+        input_tokens = int(usage.get('input_tokens', 0) or 0)
+        output_tokens = int(usage.get('output_tokens', 0) or 0)
+
+        configured = input_rate is not None and output_rate is not None
+        estimated = None
+        if configured:
+            estimated = (
+                (input_tokens / 1000000.0) * float(input_rate)
+                + (output_tokens / 1000000.0) * float(output_rate)
+            )
+
+        return {
+            'currency': currency,
+            'estimated': estimated,
+            'pricing_configured': configured,
+            'input_tokens': input_tokens,
+            'output_tokens': output_tokens,
+        }
+
+    def _decorate_result(self, result, request_id, request_type, backend,
+                         reason_codes, policy_result):
+        """Attach observable routing, policy, usage, and cost metadata."""
+        usage = result.get('usage', {}) if isinstance(result, dict) else {}
+        cost = None
+        if backend == 'cloud':
+            cost = self._estimate_cloud_cost(usage)
+            self._stats['cloud_input_tokens'] += cost['input_tokens']
+            self._stats['cloud_output_tokens'] += cost['output_tokens']
+            if cost['estimated'] is not None:
+                self._stats['cloud_estimated_cost_usd'] += cost['estimated']
+
+        trace = {
+            'request_id': request_id,
+            'request_type': request_type,
+            'backend': backend,
+            'model': result.get('model', ''),
+            'status': result.get('status', ''),
+            'latency_ms': result.get('latency_ms', 0),
+            'route_decision': {
+                'backend': backend,
+                'reason_codes': reason_codes,
+            },
+            'policy_decision': {
+                'action': policy_result.get('action', ''),
+                'rule_name': policy_result.get('rule_name', ''),
+                'reason': policy_result.get('reason', ''),
+            },
+            'usage': usage,
+            'cost': cost,
+        }
+
+        result['request_id'] = request_id
+        result['route_decision'] = trace['route_decision']
+        result['policy_decision'] = trace['policy_decision']
+        result['trace'] = trace
+        if cost is not None:
+            result['cost'] = cost
+        return result
 
     # ── System metrics ────────────────────────────────────────
 
@@ -813,12 +955,14 @@ class InferenceRouterService(dbus.service.Object):
 
         def _do_infer():
             try:
+                request_id = str(uuid.uuid4())[:12]
                 # Decide route
                 backend, reason_codes = self._decide_route(request_type, opts)
                 metrics = self._get_sys_metrics()
 
                 # Emit routing audit event (spec §8.3)
                 self._emit_audit('inference.route.selected', {
+                    'request_id': request_id,
                     'backend': backend,
                     'request_type': request_type,
                     'reason_codes': reason_codes,
@@ -829,6 +973,49 @@ class InferenceRouterService(dbus.service.Object):
                         'battery': metrics['battery_percent'],
                     },
                 })
+
+                policy_result = self._authorize_backend(
+                    request_id, request_type, backend, opts, metrics,
+                    reason_codes)
+                if policy_result.get('action') != 'allow':
+                    if backend == 'cloud' and self._check_local_model(request_type):
+                        local_reasons = reason_codes + [
+                            'cloud_policy_denied_try_local']
+                        local_policy = self._authorize_backend(
+                            request_id, request_type, 'local', opts, metrics,
+                            local_reasons)
+                        if local_policy.get('action') == 'allow':
+                            backend = 'local'
+                            reason_codes = local_reasons
+                            policy_result = local_policy
+                        else:
+                            self._stats['policy_denials'] += 1
+                            result = {
+                                'backend': backend,
+                                'status': 'error',
+                                'error': policy_result.get(
+                                    'reason', 'denied by policy'),
+                                'response': '',
+                            }
+                            result = self._decorate_result(
+                                result, request_id, request_type, backend,
+                                reason_codes, policy_result)
+                            GLib.idle_add(reply_handler, json.dumps(result))
+                            return
+                    else:
+                        self._stats['policy_denials'] += 1
+                        result = {
+                            'backend': backend,
+                            'status': 'error',
+                            'error': policy_result.get(
+                                'reason', 'denied by policy'),
+                            'response': '',
+                        }
+                        result = self._decorate_result(
+                            result, request_id, request_type, backend,
+                            reason_codes, policy_result)
+                        GLib.idle_add(reply_handler, json.dumps(result))
+                        return
 
                 # Execute — with fallback from local to cloud on failure
                 if backend == 'local':
@@ -846,14 +1033,33 @@ class InferenceRouterService(dbus.service.Object):
                             logger.warning(
                                 'local failed (%s), falling back to cloud',
                                 local_error)
+                            fallback_reasons = reason_codes + [
+                                'local_failed_fallback_cloud']
+                            cloud_policy = self._authorize_backend(
+                                request_id, request_type, 'cloud', opts,
+                                metrics, fallback_reasons)
+                            if cloud_policy.get('action') != 'allow':
+                                self._stats['policy_denials'] += 1
+                                reason_codes = fallback_reasons
+                                policy_result = cloud_policy
+                                result['fallback_blocked_by_policy'] = True
+                                result['policy_error'] = cloud_policy.get(
+                                    'reason', 'denied by policy')
+                                result = self._decorate_result(
+                                    result, request_id, request_type, backend,
+                                    reason_codes, policy_result)
+                                GLib.idle_add(
+                                    reply_handler, json.dumps(result))
+                                return
+
                             self._stats['cloud_routes'] += 1
                             result = self._do_cloud_inference(
                                 request_type, prompt, opts)
                             result['fallback_from'] = 'local'
                             result['local_error'] = local_error
                             backend = 'cloud'
-                            reason_codes.append(
-                                'local_failed_fallback_cloud')
+                            reason_codes = fallback_reasons
+                            policy_result = cloud_policy
 
                             if result.get('status') == 'error':
                                 opened = (self._circuit_breaker
@@ -888,10 +1094,20 @@ class InferenceRouterService(dbus.service.Object):
                     else:
                         self._circuit_breaker.record_success()
 
-                result['route_decision'] = {
+                result = self._decorate_result(
+                    result, request_id, request_type, backend, reason_codes,
+                    policy_result)
+
+                self._emit_audit('inference.completed', {
+                    'request_id': request_id,
                     'backend': backend,
-                    'reason_codes': reason_codes,
-                }
+                    'request_type': request_type,
+                    'status': result.get('status', ''),
+                    'model': result.get('model', ''),
+                    'usage': result.get('usage', {}),
+                    'cost': result.get('cost'),
+                    'latency_ms': result.get('latency_ms', 0),
+                })
 
                 logger.info('%s -> %s (%s)',
                             request_type, backend,
@@ -930,9 +1146,18 @@ class InferenceRouterService(dbus.service.Object):
         """Preview what route would be chosen right now."""
         metrics = self._get_sys_metrics()
         backend, reasons = self._decide_route('llm', {})
+        preview_id = 'preview'
+        metadata = self._policy_metadata(
+            preview_id, 'llm', backend, {}, metrics, reasons)
+        policy = self._call_policy('inference.%s' % backend, metadata)
         return json.dumps({
             'would_route_to': backend,
             'reason_codes': reasons,
+            'policy_decision': {
+                'action': policy.get('action', ''),
+                'rule_name': policy.get('rule_name', ''),
+                'reason': policy.get('reason', ''),
+            },
             'current_metrics': metrics,
             'circuit_breaker': (
                 'open' if self._circuit_breaker.is_open else 'closed'),

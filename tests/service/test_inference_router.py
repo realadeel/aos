@@ -335,6 +335,75 @@ class TestLocalTts:
                 == b'hello world')
 
 
+class TestPolicyTraceAndCost:
+    """Test inference trace and cost accounting helpers."""
+
+    def test_estimate_cloud_cost_uses_configured_rates(
+            self, inference_routerd_mod, create_router):
+        router = create_router(config={
+            'cloud': {'api_key': 'test-key'},
+            'cost': {
+                'currency': 'USD',
+                'input_per_million_tokens': 1.0,
+                'output_per_million_tokens': 2.0,
+            },
+        })
+
+        cost = router._estimate_cloud_cost({
+            'input_tokens': 1000,
+            'output_tokens': 500,
+        })
+
+        assert cost['pricing_configured'] is True
+        assert cost['currency'] == 'USD'
+        assert cost['estimated'] == pytest.approx(0.002)
+
+    def test_estimate_cloud_cost_marks_missing_pricing(
+            self, inference_routerd_mod, create_router):
+        router = create_router(config={'cloud': {'api_key': 'test-key'}})
+
+        cost = router._estimate_cloud_cost({'input_tokens': 10})
+
+        assert cost['pricing_configured'] is False
+        assert cost['estimated'] is None
+
+    def test_decorate_result_attaches_trace_and_updates_stats(
+            self, inference_routerd_mod, create_router):
+        router = create_router(config={
+            'cloud': {'api_key': 'test-key'},
+            'cost': {
+                'currency': 'USD',
+                'input_per_million_tokens': 1.0,
+                'output_per_million_tokens': 1.0,
+            },
+        })
+
+        result = router._decorate_result(
+            {
+                'backend': 'cloud',
+                'status': 'ok',
+                'model': 'test-model',
+                'latency_ms': 123,
+                'usage': {'input_tokens': 100, 'output_tokens': 50},
+            },
+            'req-1',
+            'llm',
+            'cloud',
+            ['cpu_high'],
+            {
+                'action': 'allow',
+                'rule_name': 'cloud-ok',
+                'reason': 'matched',
+            })
+
+        assert result['request_id'] == 'req-1'
+        assert result['trace']['route_decision']['backend'] == 'cloud'
+        assert result['trace']['policy_decision']['rule_name'] == 'cloud-ok'
+        assert result['cost']['estimated'] == pytest.approx(0.00015)
+        assert router._stats['cloud_input_tokens'] == 100
+        assert router._stats['cloud_output_tokens'] == 50
+
+
 class TestConfigLoading:
     """Test config loading and merging."""
 
@@ -344,6 +413,7 @@ class TestConfigLoading:
             str(tmp_path / 'nonexistent.conf'))
         assert conf['cloud']['provider'] == 'anthropic'
         assert conf['cloud']['api_key'] == ''
+        assert conf['cost']['input_per_million_tokens'] is None
 
     def test_partial_config_merges(self, inference_routerd_mod, tmp_path):
         """Partial config merges with defaults."""
