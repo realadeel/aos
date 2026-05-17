@@ -384,6 +384,7 @@ function renderInferenceContent(el, data) {
         `<span class="reason-code">${esc(r)}</span>`).join('');
 
     const metrics = rp.current_metrics || {};
+    const policy = rp.policy_decision || {};
 
     el.innerHTML = `
         <div class="section-title">Route Preview</div>
@@ -391,6 +392,10 @@ function renderInferenceContent(el, data) {
             <div class="route-label">Current routing decision</div>
             <div class="route-value ${routeClass}">${esc(rp.would_route_to || 'unknown')}</div>
             <div class="reason-codes">${reasons}</div>
+            <div class="card-detail" style="margin-top:12px">
+                Policy: ${esc(policy.action || 'unknown')} |
+                Rule: ${esc(policy.rule_name || '-')}
+            </div>
             <div class="card-detail" style="margin-top:12px">
                 Cloud configured: ${rp.cloud_configured ? 'Yes' : 'No'} |
                 Local model: ${rp.local_model_available ? 'Yes' : 'No'} |
@@ -425,10 +430,23 @@ function renderInferenceContent(el, data) {
             <div class="card">
                 <div class="card-label">Cloud Tokens</div>
                 <div class="card-value">${st.cloud_tokens_used || 0}</div>
+                <div class="card-detail">
+                    In: ${st.cloud_input_tokens || 0} |
+                    Out: ${st.cloud_output_tokens || 0}
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-label">Cloud Cost</div>
+                <div class="card-value">$${Number(st.cloud_estimated_cost_usd || 0).toFixed(4)}</div>
+                <div class="card-detail">Configured estimate</div>
             </div>
             <div class="card">
                 <div class="card-label">Circuit Breaker</div>
                 <div class="card-value" style="color:${st.circuit_breaker === 'open' ? 'var(--err)' : 'var(--ok)'}">${esc(st.circuit_breaker || 'closed')}</div>
+            </div>
+            <div class="card">
+                <div class="card-label">Policy Denials</div>
+                <div class="card-value">${st.policy_denials || 0}</div>
             </div>
         </div>
     `;
