@@ -154,6 +154,24 @@ class TestPolicyEvaluation:
         assert result['action'] == 'prompt'
         assert result['rule_name'] == 'prompt-audio'
 
+    def test_prompt_message_passthrough(self, policy_engine_mod, tmp_path):
+        """Prompt rules can include UI text for approval requests."""
+        policy = {
+            'rules': [{
+                'name': 'prompt-network',
+                'match': {'capability': 'network.egress'},
+                'action': 'prompt',
+                'prompt_message': 'Approve network request?',
+            }],
+        }
+        (tmp_path / 'prompt.json').write_text(json.dumps(policy))
+        store = policy_engine_mod.PolicyStore(str(tmp_path))
+
+        result = store.evaluate('agent:x', 'network.egress', {})
+
+        assert result['action'] == 'prompt'
+        assert result['prompt_message'] == 'Approve network request?'
+
     def test_wildcard_principal(self, store):
         """Principal wildcard agent:* matches agent:custom."""
         result = store.evaluate('agent:custom', 'fs.write', {})

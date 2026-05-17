@@ -145,6 +145,8 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._handle_inference()
         elif path == '/api/policies':
             self._handle_list_policies()
+        elif path == '/api/approvals':
+            self._handle_list_approvals()
         elif path == '/api/audit':
             self._handle_audit(query)
         elif path == '/api/update/status':
@@ -173,6 +175,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             self._handle_policy_evaluate()
         elif path == '/api/policies/reload':
             self._handle_policy_reload()
+        elif path.startswith('/api/approvals/') and path.endswith('/approve'):
+            self._handle_approval_action(path.split('/')[3], 'ApproveRequest')
+        elif path.startswith('/api/approvals/') and path.endswith('/deny'):
+            self._handle_approval_deny(path.split('/')[3])
         elif path == '/api/update/install':
             self._handle_update_install()
         elif path == '/api/update/mark-good':
@@ -372,6 +378,36 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     def _handle_policy_reload(self):
         ok, result = self._dbus('org.agentos.PolicyEngine', 'Reload')
+        if ok:
+            self._send_json(200, json.loads(str(result)))
+        else:
+            self._send_json(502, {'error': str(result)})
+
+    # ── Approvals ─────────────────────────────────────────
+
+    def _handle_list_approvals(self):
+        ok, result = self._dbus('org.agentos.BrokerDispatchd',
+                                'ListPendingApprovals')
+        if ok:
+            self._send_json(200, json.loads(str(result)))
+        else:
+            self._send_json(502, {'error': str(result)})
+
+    def _handle_approval_action(self, request_id, method):
+        ok, result = self._dbus('org.agentos.BrokerDispatchd',
+                                method, request_id)
+        if ok:
+            self._send_json(200, json.loads(str(result)))
+        else:
+            self._send_json(502, {'error': str(result)})
+
+    def _handle_approval_deny(self, request_id):
+        data = self._parse_json_body()
+        reason = ''
+        if data:
+            reason = data.get('reason', '')
+        ok, result = self._dbus('org.agentos.BrokerDispatchd',
+                                'DenyRequest', request_id, reason)
         if ok:
             self._send_json(200, json.loads(str(result)))
         else:

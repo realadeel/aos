@@ -33,6 +33,24 @@
       "action": "allow"
     },
     {
+      "name": "prompt-agent-fs-write",
+      "match": {
+        "principal": "agent:*",
+        "capability": "fs.write"
+      },
+      "action": "prompt",
+      "prompt_message": "Approve this agent filesystem write?"
+    },
+    {
+      "name": "prompt-agent-network-egress",
+      "match": {
+        "principal": "agent:*",
+        "capability": "network.egress"
+      },
+      "action": "prompt",
+      "prompt_message": "Approve this agent network request?"
+    },
+    {
       "name": "allow-agent-task-create",
       "match": {
         "principal": "agent:*",

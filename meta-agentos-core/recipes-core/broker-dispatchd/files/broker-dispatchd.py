@@ -19,6 +19,7 @@ from gi.repository import GLib
 import json
 import time
 import logging
+import uuid
 
 logging.basicConfig(level=logging.INFO, format='%(name)s: %(message)s')
 logger = logging.getLogger('broker-dispatchd')
@@ -54,6 +55,7 @@ class BrokerDispatchService(dbus.service.Object):
         self._request_count = 0
         self._allow_count = 0
         self._deny_count = 0
+        self._pending_requests = {}
         logger.info('registered on D-Bus')
 
     def _get_proxy(self, bus_name, obj_path):
@@ -121,6 +123,93 @@ class BrokerDispatchService(dbus.service.Object):
                 return broker_info
         return None
 
+    def _redact_action(self, action):
+        """Return an audit/UI-safe action summary."""
+        redacted = dict(action) if action else {}
+        if 'content' in redacted and len(str(redacted['content'])) > 200:
+            redacted['content'] = '[%d chars]' % len(str(redacted['content']))
+        if 'body' in redacted and len(str(redacted['body'])) > 200:
+            redacted['body'] = '[%d chars]' % len(str(redacted['body']))
+        if 'headers' in redacted and isinstance(redacted['headers'], dict):
+            headers = dict(redacted['headers'])
+            for key in list(headers):
+                if key.lower() in ('authorization', 'x-api-key', 'cookie'):
+                    headers[key] = '[redacted]'
+            redacted['headers'] = headers
+        return redacted
+
+    def _approval_summary(self, request_id, request):
+        """Serialize a pending approval without exposing oversized payloads."""
+        return {
+            'request_id': request_id,
+            'principal': request['principal'],
+            'capability': request['capability'],
+            'action': self._redact_action(request['action']),
+            'metadata': request['metadata'],
+            'rule_name': request['rule_name'],
+            'prompt_text': request['prompt_text'],
+            'created_at': request['created_at'],
+        }
+
+    def _create_pending_request(self, principal, capability, action, metadata,
+                                policy_result):
+        """Store a policy-prompted capability request for later approval."""
+        request_id = str(uuid.uuid4())[:12]
+        prompt_text = policy_result.get('prompt_message',
+                                        'User consent required')
+        self._pending_requests[request_id] = {
+            'principal': principal,
+            'capability': capability,
+            'action': dict(action) if action else {},
+            'metadata': dict(metadata) if metadata else {},
+            'rule_name': policy_result.get('rule_name', ''),
+            'prompt_text': prompt_text,
+            'created_at': time.time(),
+        }
+        return request_id
+
+    def _execute_allowed_request(self, principal, capability, action,
+                                 policy_result):
+        """Dispatch an already-authorized capability request."""
+        broker_info = self._find_broker(capability)
+
+        if broker_info is None:
+            reason = 'no broker for capability: %s' % capability
+
+            self._emit_audit('capability.denied', {
+                'principal': principal,
+                'capability': capability,
+                'reason': reason,
+            })
+
+            return {
+                'allowed': True,
+                'result': None,
+                'reason': reason,
+                'rule_name': policy_result.get('rule_name', ''),
+            }
+
+        bus_name, obj_path, iface_name = broker_info
+        broker_result = self._dispatch_to_broker(
+            bus_name, obj_path, iface_name, capability, action)
+
+        self._emit_audit('capability.allowed', {
+            'principal': principal,
+            'capability': capability,
+            'constraints': policy_result.get('constraints', {}),
+            'rule_name': policy_result.get('rule_name', ''),
+        })
+
+        logger.info('ALLOWED: %s requesting %s -> %s',
+                    principal, capability, bus_name)
+
+        return {
+            'allowed': True,
+            'result': broker_result,
+            'reason': 'allowed',
+            'rule_name': policy_result.get('rule_name', ''),
+        }
+
     @dbus.service.method(IFACE, in_signature='', out_signature='sst')
     def Health(self):
         """Return service health status."""
@@ -174,24 +263,27 @@ class BrokerDispatchService(dbus.service.Object):
         })
 
         if policy_action == 'prompt':
-            # User consent required — emit audit and deny for now
-            # (ui-web will implement the consent flow in Phase 6)
-            prompt_text = policy_result.get('prompt_message',
-                                            'User consent required')
+            request_id = self._create_pending_request(
+                principal, capability, action, metadata, policy_result)
+            pending = self._pending_requests[request_id]
             self._emit_audit('capability.prompted', {
+                'request_id': request_id,
                 'principal': principal,
                 'capability': capability,
-                'prompt_text': prompt_text,
+                'action': self._redact_action(action),
+                'prompt_text': pending['prompt_text'],
+                'rule_name': policy_result.get('rule_name', ''),
             })
-            self._deny_count += 1
-            logger.info('PROMPTED (denied pending consent): %s requesting %s',
-                         principal, capability)
+            logger.info('PROMPTED: %s requesting %s (%s)',
+                        principal, capability, request_id)
             return json.dumps({
                 'allowed': False,
                 'result': None,
-                'reason': 'user consent required: %s' % prompt_text,
+                'reason': 'user consent required: %s' % pending['prompt_text'],
                 'rule_name': policy_result.get('rule_name', ''),
                 'needs_consent': True,
+                'request_id': request_id,
+                'request': self._approval_summary(request_id, pending),
             })
 
         if policy_action != 'allow':
@@ -218,45 +310,9 @@ class BrokerDispatchService(dbus.service.Object):
 
         # Step 2: Route to domain broker
         self._allow_count += 1
-        broker_info = self._find_broker(capability)
-
-        if broker_info is None:
-            reason = 'no broker for capability: %s' % capability
-
-            self._emit_audit('capability.denied', {
-                'principal': principal,
-                'capability': capability,
-                'reason': reason,
-            })
-
-            return json.dumps({
-                'allowed': True,
-                'result': None,
-                'reason': reason,
-                'rule_name': policy_result.get('rule_name', ''),
-            })
-
-        bus_name, obj_path, iface_name = broker_info
-        broker_result = self._dispatch_to_broker(
-            bus_name, obj_path, iface_name, capability, action)
-
-        # Emit capability.allowed audit event
-        self._emit_audit('capability.allowed', {
-            'principal': principal,
-            'capability': capability,
-            'constraints': policy_result.get('constraints', {}),
-            'rule_name': policy_result.get('rule_name', ''),
-        })
-
-        logger.info('ALLOWED: %s requesting %s -> %s',
-                     principal, capability, bus_name)
-
-        return json.dumps({
-            'allowed': True,
-            'result': broker_result,
-            'reason': 'allowed',
-            'rule_name': policy_result.get('rule_name', ''),
-        })
+        result = self._execute_allowed_request(
+            principal, capability, action, policy_result)
+        return json.dumps(result)
 
     def _dispatch_to_broker(self, bus_name, obj_path, iface_name,
                             capability, action):
@@ -343,7 +399,78 @@ class BrokerDispatchService(dbus.service.Object):
             'total_requests': self._request_count,
             'allowed': self._allow_count,
             'denied': self._deny_count,
+            'pending_approvals': len(self._pending_requests),
             'uptime_seconds': int(time.monotonic() - self._start_time),
+        })
+
+    @dbus.service.method(IFACE, in_signature='', out_signature='s')
+    def ListPendingApprovals(self):
+        """Return pending policy approval requests as JSON."""
+        pending = [
+            self._approval_summary(request_id, request)
+            for request_id, request in self._pending_requests.items()
+        ]
+        pending.sort(key=lambda req: req['created_at'])
+        return json.dumps(pending)
+
+    @dbus.service.method(IFACE, in_signature='s', out_signature='s')
+    def ApproveRequest(self, request_id):
+        """Approve and execute a pending capability request."""
+        request_id = str(request_id)
+        request = self._pending_requests.pop(request_id, None)
+        if request is None:
+            return json.dumps({
+                'allowed': False,
+                'result': None,
+                'reason': 'approval request not found',
+            })
+
+        self._allow_count += 1
+        self._emit_audit('capability.approved', {
+            'request_id': request_id,
+            'principal': request['principal'],
+            'capability': request['capability'],
+            'rule_name': request['rule_name'],
+        })
+
+        policy_result = {
+            'rule_name': request['rule_name'],
+            'constraints': {},
+        }
+        result = self._execute_allowed_request(
+            request['principal'],
+            request['capability'],
+            request['action'],
+            policy_result)
+        result['request_id'] = request_id
+        return json.dumps(result)
+
+    @dbus.service.method(IFACE, in_signature='ss', out_signature='s')
+    def DenyRequest(self, request_id, reason):
+        """Deny and discard a pending capability request."""
+        request_id = str(request_id)
+        reason = str(reason) or 'denied by user'
+        request = self._pending_requests.pop(request_id, None)
+        if request is None:
+            return json.dumps({
+                'denied': False,
+                'reason': 'approval request not found',
+            })
+
+        self._deny_count += 1
+        self._emit_audit('capability.denied', {
+            'request_id': request_id,
+            'principal': request['principal'],
+            'capability': request['capability'],
+            'reason': reason,
+            'rule_name': request['rule_name'],
+        })
+        logger.info('DENIED BY USER: %s requesting %s (%s)',
+                    request['principal'], request['capability'], request_id)
+        return json.dumps({
+            'denied': True,
+            'request_id': request_id,
+            'reason': reason,
         })
 
 

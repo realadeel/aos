@@ -108,6 +108,8 @@ class PolicyStore:
                     'constraints': rule.get('constraints', {}),
                     'reason': 'matched rule: %s' % rule.get('name', 'unnamed'),
                 }
+                if 'prompt_message' in rule:
+                    result['prompt_message'] = rule['prompt_message']
                 return result
 
         # No rule matched — apply default

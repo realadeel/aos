@@ -152,9 +152,9 @@ class TestDispatchFlow:
         finally:
             dbus.Interface = orig_interface
 
-    def test_prompt_action_denied_pending_consent(
+    def test_prompt_action_queues_pending_consent(
             self, broker_dispatchd_mod, create_service, registry):
-        """Prompt action → denied with needs_consent flag."""
+        """Prompt action → queued with needs_consent and request_id."""
         policy_result = json.dumps({
             'action': 'prompt',
             'rule_name': 'prompt-audio',
@@ -182,6 +182,93 @@ class TestDispatchFlow:
             result = json.loads(result_json)
             assert result['allowed'] is False
             assert result.get('needs_consent') is True
+            assert result.get('request_id')
+            assert len(service._pending_requests) == 1
+        finally:
+            dbus.Interface = orig_interface
+
+    def test_approve_prompted_request_executes_broker(
+            self, broker_dispatchd_mod, create_service, registry):
+        """Approving a queued prompt dispatches the original action."""
+        policy_result = json.dumps({
+            'action': 'prompt',
+            'rule_name': 'prompt-fs',
+            'constraints': {},
+            'reason': 'consent needed',
+        })
+        registry.add_service('org.agentos.PolicyEngine', {
+            'Evaluate': policy_result,
+        })
+        registry.add_service('org.agentos.Auditor', {'LogEvent': None})
+
+        fs_proxy = MagicMock()
+        fs_iface = MagicMock()
+        fs_iface.WriteFile.return_value = (True, '')
+        registry.proxies['org.agentos.FsBrokerd'] = fs_proxy
+        registry.interfaces['org.agentos.FsBrokerd'] = fs_iface
+
+        import dbus
+        orig_interface = dbus.Interface
+        dbus.Interface = lambda proxy, iface: registry.interfaces.get(
+            next((k for k, v in registry.proxies.items() if v is proxy), ''),
+            MagicMock())
+
+        try:
+            service = create_service(registry.proxy_factory)
+
+            result_json = service.RequestCapability(
+                'agent:default', 'fs.write',
+                json.dumps({'path': '/tmp/a.txt', 'content': 'hello'}),
+                json.dumps({}))
+            request_id = json.loads(result_json)['request_id']
+
+            approved = json.loads(service.ApproveRequest(request_id))
+
+            assert approved['allowed'] is True
+            assert approved['result']['success'] is True
+            assert request_id not in service._pending_requests
+            fs_iface.WriteFile.assert_called_once_with(
+                '/tmp/a.txt', 'hello', 'default')
+        finally:
+            dbus.Interface = orig_interface
+
+    def test_deny_prompted_request_discards_without_dispatch(
+            self, broker_dispatchd_mod, create_service, registry):
+        """Denying a queued prompt removes it without calling a broker."""
+        policy_result = json.dumps({
+            'action': 'prompt',
+            'rule_name': 'prompt-fs',
+            'constraints': {},
+            'reason': 'consent needed',
+        })
+        registry.add_service('org.agentos.PolicyEngine', {
+            'Evaluate': policy_result,
+        })
+        registry.add_service('org.agentos.Auditor', {'LogEvent': None})
+        registry.add_service('org.agentos.FsBrokerd', {
+            'WriteFile': (True, ''),
+        })
+
+        import dbus
+        orig_interface = dbus.Interface
+        dbus.Interface = lambda proxy, iface: registry.interfaces.get(
+            next((k for k, v in registry.proxies.items() if v is proxy), ''),
+            MagicMock())
+
+        try:
+            service = create_service(registry.proxy_factory)
+
+            result_json = service.RequestCapability(
+                'agent:default', 'fs.write',
+                json.dumps({'path': '/tmp/a.txt', 'content': 'hello'}),
+                json.dumps({}))
+            request_id = json.loads(result_json)['request_id']
+
+            denied = json.loads(service.DenyRequest(request_id, 'not now'))
+
+            assert denied['denied'] is True
+            assert request_id not in service._pending_requests
+            registry.get_iface('org.agentos.FsBrokerd').WriteFile.assert_not_called()
         finally:
             dbus.Interface = orig_interface
 
