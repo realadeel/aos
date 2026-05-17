@@ -5,7 +5,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License" /></a>
-  <img src="https://img.shields.io/badge/tests-107%20passed-brightgreen.svg" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-114%20passed-brightgreen.svg" alt="Tests" />
   <img src="https://img.shields.io/badge/yocto-scarthgap-green.svg" alt="Yocto" />
 </p>
 
@@ -15,7 +15,7 @@ aOS is a Linux distribution built from scratch with [Yocto](https://www.yoctopro
 
 The system is modular. Services communicate over D-Bus and degrade gracefully when absent. Voice, audio, display, and local inference are all optional. A headless board with no mic and no screen still runs the agent over a network API. A device with a mic and speaker gets a full voice pipeline. The system grows into whatever hardware it runs on.
 
-Inference runs locally by default using [llama.cpp](https://github.com/ggml-org/llama.cpp), [whisper.cpp](https://github.com/ggml-org/whisper.cpp), and [piper](https://github.com/rhasspy/piper). Cloud APIs are available as a fallback or override. The current local LLM is Phi-4-mini-instruct 3.8B for development purposes. Models are swappable at runtime. Drop in a different GGUF and a `model.json` and `model-managerd` picks it up. The same applies to cloud backends. The routing layer does not care what is behind it.
+Inference runs locally by default using [llama.cpp](https://github.com/ggml-org/llama.cpp), with [piper](https://github.com/rhasspy/piper) available for text-to-speech output. Cloud APIs are available as a fallback or override. The current local LLM is Phi-4-mini-instruct 3.8B for development purposes. Models are swappable at runtime. Drop in a different GGUF and a `model.json` and `model-managerd` picks it up. The same applies to cloud backends. The routing layer does not care what is behind it.
 
 I wanted a phone OS that isn't Android or iOS. Not a fork, not a skin, not a compatibility layer on top of someone else's decisions. aOS is a Linux distribution built from scratch where an AI agent replaces the app model entirely. It runs on a Raspberry Pi 5 today. The long-term goal is custom mobile hardware.
 
@@ -58,20 +58,22 @@ All IPC is D-Bus for control and Unix domain sockets for streaming audio. Each s
 | **model-managerd** | Local model inventory with auto-registration and capability queries |
 | **agentd** | Agent runtime with multi-turn sessions, tool use, and persistent SQLite memory |
 | **taskd** | Task supervisor with oneshot, scheduled, and agent task types |
-| **voice-pipelined** | Voice pipeline with AEC, noise suppression, VAD, push-to-talk, and continuous listening |
+| **voice-pipelined** | Optional voice input adapter with AEC, noise suppression, VAD, push-to-talk, and continuous listening |
 | **update-managerd** | RAUC wrapper with auto mark-good, rollback detection, slot management |
 | **agentos-data-mounts** | Bind-mounts persistent `/data` paths so state survives OTA updates |
 
-### Voice and Inference Stack
+### Inference and Voice Stack
 
 | Component | Role |
 |-----------|------|
-| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Local ASR, NEON-optimized for ARM64 |
-| [piper](https://github.com/rhasspy/piper) | Local neural TTS |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | Local LLM inference, NEON-optimized for ARM64 |
+| [piper](https://github.com/rhasspy/piper) | Local neural TTS |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Optional local ASR, NEON-optimized for ARM64 |
 | [SpeexDSP](https://www.speex.org/) | Echo cancellation and noise suppression |
 | [WebRTC VAD](https://github.com/wiseman/py-webrtcvad) | Voice activity detection |
 | [BlueZ](http://www.bluez.org/) + bluez-alsa | Bluetooth audio without PipeWire |
+
+The default MVP image is text-first: web or D-Bus text input, governed agent actions, audit logs, local/cloud inference routing, and optional TTS output. Microphone input is not installed by default. To build an image with the mic/ASR pipeline, set `AGENTOS_VOICE_INPUT_INSTALL = "${AGENTOS_VOICE_INPUT_PACKAGES}"` in your Yocto configuration.
 
 Models are selected at runtime by `model-managerd`. To swap the local LLM, place a GGUF file and a `model.json` in `/var/lib/agentos/models/<name>/` and restart `model-managerd`. Cloud backends are configured in `/etc/agentos/inference.conf`.
 
@@ -107,7 +109,7 @@ bzcat tmp/deploy/images/raspberrypi5/agentos-image-minimal-raspberrypi5.rootfs.w
 ssh root@<PI_IP>
 for svc in sys-monitord auditor policy-engine audio-brokerd fs-brokerd net-brokerd \
   broker-dispatchd update-managerd agentd inference-routerd model-managerd taskd \
-  voice-pipelined ui-web; do
+  ui-web; do
   printf "%-20s %s\n" "$svc" "$(systemctl is-active $svc)"
 done
 ```
