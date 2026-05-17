@@ -12,7 +12,7 @@ events.
 D-Bus interface: org.agentos.Agentd
   Methods:
     Health()                    → (status, details, uptime)
-    Chat(session_id, message)   → JSON response
+    Chat(session_id, message)   → JSON response with turn metadata
     NewSession()                → session_id
     ListSessions()              → JSON array of session summaries
     GetSession(session_id)      → JSON session with messages
@@ -505,7 +505,30 @@ class AgentRuntime(dbus.service.Object):
 
     # ── LLM interaction ──────────────────────────────────────
 
-    def _call_llm(self, session):
+    def _summarize_inference(self, result):
+        """Return a compact inference summary safe for UI/API responses."""
+        trace = result.get('trace') if isinstance(result, dict) else None
+        if isinstance(trace, dict):
+            return trace
+
+        summary = {
+            'request_id': result.get('request_id', ''),
+            'backend': result.get('backend', ''),
+            'model': result.get('model', ''),
+            'status': result.get('status', ''),
+            'latency_ms': result.get('latency_ms', 0),
+            'route_decision': result.get('route_decision', {}),
+            'policy_decision': result.get('policy_decision', {}),
+            'usage': result.get('usage', {}),
+            'cost': result.get('cost'),
+        }
+        if result.get('fallback_from'):
+            summary['fallback_from'] = result.get('fallback_from')
+        if result.get('error'):
+            summary['error'] = result.get('error')
+        return summary
+
+    def _call_llm(self, session, turn_trace=None):
         """Call inference-routerd with the session's conversation."""
         proxy = self._get_proxy('org.agentos.InferenceRouterd',
                                 '/org/agentos/InferenceRouterd')
@@ -542,6 +565,10 @@ class AgentRuntime(dbus.service.Object):
 
         session.llm_calls += 1
         self._stats['total_llm_calls'] += 1
+
+        if turn_trace is not None:
+            turn_trace['model_calls'].append(
+                self._summarize_inference(result))
 
         if result.get('status') == 'ok':
             return result.get('response', '')
@@ -624,6 +651,47 @@ class AgentRuntime(dbus.service.Object):
 
     # ── Agent loop ───────────────────────────────────────────
 
+    def _summarize_tool_result(self, tool_name, args, success, result_text):
+        """Return a compact tool summary with large payloads redacted."""
+        summary = {
+            'tool': tool_name,
+            'success': success,
+            'args': {},
+            'result': {},
+        }
+        if args:
+            summary['args'] = dict(args)
+            if 'content' in summary['args']:
+                content = str(summary['args']['content'])
+                summary['args']['content'] = '[%d chars]' % len(content)
+
+        try:
+            parsed = json.loads(result_text)
+            if isinstance(parsed, dict):
+                summary['result'] = {
+                    'allowed': parsed.get('allowed'),
+                    'needs_consent': parsed.get('needs_consent', False),
+                    'request_id': parsed.get('request_id', ''),
+                    'reason': parsed.get('reason', ''),
+                    'rule_name': parsed.get('rule_name', ''),
+                }
+                broker_result = parsed.get('result')
+                if isinstance(broker_result, dict):
+                    summary['result']['broker_success'] = broker_result.get(
+                        'success')
+                    if broker_result.get('status_code') is not None:
+                        summary['result']['status_code'] = broker_result.get(
+                            'status_code')
+                    if broker_result.get('error'):
+                        summary['result']['error'] = broker_result.get(
+                            'error')
+            else:
+                summary['result'] = {'text': str(parsed)[:200]}
+        except (json.JSONDecodeError, TypeError):
+            summary['result'] = {'text': str(result_text)[:200]}
+
+        return summary
+
     def _run_agent_turn(self, session, user_message):
         """Execute one full agent turn: LLM call + tool calls.
 
@@ -634,10 +702,15 @@ class AgentRuntime(dbus.service.Object):
         5. Return final response (max 5 tool rounds)
         """
         session.add_message('user', user_message)
+        turn_trace = {
+            'started_at': time.time(),
+            'model_calls': [],
+            'tool_calls': [],
+        }
 
         max_tool_rounds = 5
         for round_num in range(max_tool_rounds + 1):
-            response = self._call_llm(session)
+            response = self._call_llm(session, turn_trace=turn_trace)
 
             # Check for tool call
             tool_name, tool_args = self._extract_tool_call(response)
@@ -645,7 +718,11 @@ class AgentRuntime(dbus.service.Object):
             if tool_name is None or round_num == max_tool_rounds:
                 # Final answer
                 session.add_message('assistant', response)
-                return response
+                turn_trace['completed_at'] = time.time()
+                turn_trace['duration_ms'] = int(
+                    (turn_trace['completed_at'] - turn_trace['started_at'])
+                    * 1000)
+                return response, turn_trace
 
             # Execute tool
             logger.info('tool call: %s(%s)', tool_name,
@@ -654,6 +731,9 @@ class AgentRuntime(dbus.service.Object):
             self._stats['total_tool_calls'] += 1
 
             success, tool_result = self._invoke_tool(tool_name, tool_args)
+            turn_trace['tool_calls'].append(
+                self._summarize_tool_result(
+                    tool_name, tool_args, success, tool_result))
 
             # Add messages for context
             session.add_message('assistant', response)
@@ -661,7 +741,10 @@ class AgentRuntime(dbus.service.Object):
                                 '[Tool result for %s (success=%s)]: %s' % (
                                     tool_name, success, tool_result[:2000]))
 
-        return response
+        turn_trace['completed_at'] = time.time()
+        turn_trace['duration_ms'] = int(
+            (turn_trace['completed_at'] - turn_trace['started_at']) * 1000)
+        return response, turn_trace
 
     # ── Persistence ────────────────────────────────────────────
 
@@ -750,7 +833,7 @@ class AgentRuntime(dbus.service.Object):
             session_id: session to chat in ("" for auto-create)
             message: user's message text
 
-        Returns JSON: {session_id, response, tool_calls_made, error}
+        Returns JSON: {session_id, response, tool_calls_made, turn, error}
         """
         session_id = str(session_id)
         message = str(message)
@@ -781,7 +864,7 @@ class AgentRuntime(dbus.service.Object):
             # Check for memory extraction triggers
             self._extract_memory(message, session_id)
 
-            response = self._run_agent_turn(session, message)
+            response, turn_trace = self._run_agent_turn(session, message)
             tool_calls_made = session.tool_calls - tool_calls_before
 
             # Mark session for periodic flush
@@ -791,6 +874,7 @@ class AgentRuntime(dbus.service.Object):
                 'session_id': session_id,
                 'response': response,
                 'tool_calls_made': tool_calls_made,
+                'turn': turn_trace,
                 'error': '',
             })
         except Exception as e:

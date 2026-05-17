@@ -237,6 +237,7 @@ async function renderChat(main) {
                 state.chatMessages.push({
                     role: 'assistant',
                     content: r.response || '(empty response)',
+                    turn: r.turn || null,
                 });
             }
         } catch (e) {
@@ -268,9 +269,49 @@ function renderChatMessages() {
     if (!el) return;
     el.innerHTML = state.chatMessages.map(m => {
         const cls = m.role === 'user' ? 'msg-user' : m.role === 'assistant' ? 'msg-assistant' : 'msg-error';
-        return `<div class="msg ${cls}">${esc(m.content)}</div>`;
+        return `<div class="msg ${cls}">
+            <div>${esc(m.content)}</div>
+            ${m.turn ? renderTurnMeta(m.turn) : ''}
+        </div>`;
     }).join('');
     el.scrollTop = el.scrollHeight;
+}
+
+function renderTurnMeta(turn) {
+    const models = turn.model_calls || [];
+    const tools = turn.tool_calls || [];
+    const modelRows = models.map(call => {
+        const route = call.route_decision || {};
+        const usage = call.usage || {};
+        const cost = call.cost || {};
+        const reasons = (route.reason_codes || []).join(', ');
+        const costText = cost && cost.estimated !== null && cost.estimated !== undefined
+            ? '$' + Number(cost.estimated).toFixed(4) : '-';
+        return `<div class="msg-meta-row">
+            <span>${esc(call.backend || route.backend || 'model')}</span>
+            <span>${esc(call.model || '-')}</span>
+            <span>${esc(reasons || '-')}</span>
+            <span>${usage.input_tokens || 0}/${usage.output_tokens || 0} tok</span>
+            <span>${esc(costText)}</span>
+        </div>`;
+    }).join('');
+
+    const toolRows = tools.map(call => {
+        const result = call.result || {};
+        const consent = result.needs_consent ? `approval ${result.request_id || ''}` : '';
+        return `<div class="msg-meta-row">
+            <span>${esc(call.tool || 'tool')}</span>
+            <span>${call.success ? 'ok' : 'failed'}</span>
+            <span>${esc(result.reason || consent || '-')}</span>
+        </div>`;
+    }).join('');
+
+    return `<details class="msg-meta">
+        <summary>turn details</summary>
+        ${modelRows ? `<div class="msg-meta-title">Model Calls</div>${modelRows}` : ''}
+        ${toolRows ? `<div class="msg-meta-title">Tool Calls</div>${toolRows}` : ''}
+        <div class="msg-meta-foot">${turn.duration_ms || 0} ms</div>
+    </details>`;
 }
 
 // ── Tasks page ───────────────────────────────────────────

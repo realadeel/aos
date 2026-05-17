@@ -225,6 +225,41 @@ main {
     font-size: 12px;
 }
 
+.msg-meta {
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--text2);
+    font-size: 11px;
+    margin-top: 8px;
+    padding-top: 6px;
+}
+
+.msg-meta summary {
+    cursor: pointer;
+}
+
+.msg-meta-title {
+    color: var(--text);
+    font-weight: 600;
+    margin-top: 6px;
+}
+
+.msg-meta-row {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 4px;
+}
+
+.msg-meta-row span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.msg-meta-foot {
+    margin-top: 6px;
+}
+
 .chat-input-row {
     display: flex;
     gap: 8px;
