@@ -1,5 +1,5 @@
 SUMMARY = "AgentOS Minimal Image"
-DESCRIPTION = "Agent-native operating system image with all core and agent services"
+DESCRIPTION = "Agent-native operating system image with the text control plane"
 LICENSE = "MIT"
 
 inherit core-image
@@ -31,20 +31,32 @@ AGENTOS_AGENT_INSTALL = " \
     inference-routerd \
     model-managerd \
     taskd \
-    voice-pipelined \
     ui-web \
 "
 
-# Voice and inference backends
-AGENTOS_VOICE = " \
-    whisper-cpp \
-    whisper-model-tiny \
-    piper-tts \
-    piper-voice-en \
+# Local LLM backend
+AGENTOS_LLM_INSTALL = " \
     llama-cpp \
     llama-model-phi4mini \
-    python3-webrtcvad \
 "
+
+# Text-to-speech output is deterministic enough to keep in the default image.
+AGENTOS_TTS_INSTALL ?= " \
+    piper-tts \
+    piper-voice-en \
+"
+
+# Voice input is intentionally opt-in for the MVP. To build an image with
+# microphone capture and local ASR, set:
+#   AGENTOS_VOICE_INPUT_INSTALL = "${AGENTOS_VOICE_INPUT_PACKAGES}"
+AGENTOS_VOICE_INPUT_PACKAGES = " \
+    voice-pipelined \
+    whisper-cpp \
+    whisper-model-tiny \
+    python3-webrtcvad \
+    speexdsp \
+"
+AGENTOS_VOICE_INPUT_INSTALL ?= ""
 
 # System dependencies needed by all services
 AGENTOS_DEPS = " \
@@ -60,7 +72,6 @@ AGENTOS_DEPS = " \
     alsa-lib \
     bluez5 \
     bluez-alsa \
-    speexdsp \
 "
 
 # Base system utilities (carried over from core-image-base)
@@ -75,7 +86,9 @@ AGENTOS_BASE = " \
 IMAGE_INSTALL += " \
     ${AGENTOS_CORE_INSTALL} \
     ${AGENTOS_AGENT_INSTALL} \
-    ${AGENTOS_VOICE} \
+    ${AGENTOS_LLM_INSTALL} \
+    ${AGENTOS_TTS_INSTALL} \
+    ${AGENTOS_VOICE_INPUT_INSTALL} \
     ${AGENTOS_DEPS} \
     ${AGENTOS_BASE} \
 "
