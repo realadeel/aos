@@ -403,6 +403,42 @@ tr:hover td { background: rgba(255, 255, 255, 0.03); }
 }
 .btn-ok:hover { opacity: 0.9; }
 .btn-ok:disabled { opacity: 0.5; cursor: default; }
+.btn-sm.btn-ok { padding: 4px 10px; font-size: 12px; }
+
+/* ── Approvals ─────────────────────────────────── */
+
+.approval-card {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin-bottom: 12px;
+}
+
+.approval-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: flex-start;
+}
+
+.approval-actions {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.approval-detail {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text2);
+    font-family: monospace;
+    font-size: 12px;
+    margin-top: 10px;
+    overflow-x: auto;
+    padding: 10px;
+}
 
 /* ── Loading ───────────────────────────────────── */
 

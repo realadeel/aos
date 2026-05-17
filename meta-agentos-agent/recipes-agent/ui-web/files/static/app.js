@@ -48,9 +48,9 @@ function esc(s) {
 }
 
 // ── Router ───────────────────────────────────────────────
-const pages = { system: renderSystem, chat: renderChat, tasks: renderTasks,
-    inference: renderInference, policies: renderPolicies, audit: renderAudit,
-    update: renderUpdate };
+const pages = { system: renderSystem, chat: renderChat,
+    approvals: renderApprovals, tasks: renderTasks, inference: renderInference,
+    policies: renderPolicies, audit: renderAudit, update: renderUpdate };
 
 function navigate(page) {
     state.timers.forEach(clearInterval);
@@ -271,6 +271,74 @@ function renderChatMessages() {
         return `<div class="msg ${cls}">${esc(m.content)}</div>`;
     }).join('');
     el.scrollTop = el.scrollHeight;
+}
+
+// ── Approvals page ───────────────────────────────────────
+async function renderApprovals(main) {
+    main.innerHTML = `
+        <div class="section-title">Pending Approvals</div>
+        <div id="approval-list"></div>
+    `;
+
+    async function refresh() {
+        try {
+            const approvals = await api('GET', '/api/approvals');
+            renderApprovalList($('#approval-list'),
+                Array.isArray(approvals) ? approvals : []);
+        } catch (e) {
+            $('#approval-list').innerHTML =
+                '<div class="loading">Error loading approvals</div>';
+        }
+    }
+
+    await refresh();
+    state.timers.push(setInterval(refresh, 5000));
+}
+
+function renderApprovalList(el, approvals) {
+    if (!approvals.length) {
+        el.innerHTML = '<div class="loading">No pending approvals</div>';
+        return;
+    }
+
+    el.innerHTML = approvals.map(req => `
+        <div class="approval-card">
+            <div class="approval-head">
+                <div>
+                    <div class="route-label">${esc(req.principal || '-')}</div>
+                    <div class="route-value">${esc(req.capability || '-')}</div>
+                    <div class="card-detail">
+                        Rule: ${esc(req.rule_name || '-')} |
+                        Requested: ${fmtTime(req.created_at)}
+                    </div>
+                </div>
+                <div class="approval-actions">
+                    <button class="btn-sm btn-ok" data-action="approve"
+                        data-id="${esc(req.request_id)}">Approve</button>
+                    <button class="btn-sm btn-danger" data-action="deny"
+                        data-id="${esc(req.request_id)}">Deny</button>
+                </div>
+            </div>
+            <div class="card-detail">${esc(req.prompt_text || '')}</div>
+            <pre class="approval-detail">${esc(JSON.stringify(req.action || {}, null, 2))}</pre>
+        </div>
+    `).join('');
+
+    el.querySelectorAll('[data-action]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const action = btn.dataset.action;
+            const id = btn.dataset.id;
+            if (action === 'approve') {
+                await api('POST', `/api/approvals/${id}/approve`);
+            } else {
+                await api('POST', `/api/approvals/${id}/deny`, {
+                    reason: 'denied in web UI',
+                });
+            }
+            const approvals = await api('GET', '/api/approvals');
+            renderApprovalList(el, Array.isArray(approvals) ? approvals : []);
+        });
+    });
 }
 
 // ── Tasks page ───────────────────────────────────────────
