@@ -157,6 +157,14 @@ main {
 
 .health-name { font-weight: 500; flex: 1; }
 .health-uptime { color: var(--text2); font-size: 12px; }
+.health-tag {
+    color: var(--text2);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 10px;
+    text-transform: uppercase;
+}
 
 /* ── Section headers ───────────────────────────── */
 

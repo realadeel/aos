@@ -130,6 +130,10 @@ _MODULE_PATHS = {
         _REPO_ROOT,
         'meta-agentos-agent/recipes-agent/model-managerd/files/'
         'model-managerd.py'),
+    'update_managerd': os.path.join(
+        _REPO_ROOT,
+        'meta-agentos-core/recipes-core/update-managerd/files/'
+        'update-managerd.py'),
 }
 
 _loaded_modules = {}
@@ -217,6 +221,12 @@ def voice_pipelined_mod():
 def model_managerd_mod():
     """Import and return the model-managerd module."""
     return load_service_module('model_managerd')
+
+
+@pytest.fixture
+def update_managerd_mod():
+    """Import and return the update-managerd module."""
+    return load_service_module('update_managerd')
 
 
 @pytest.fixture

@@ -29,6 +29,25 @@ RAUC_PROPS_IFACE = 'org.freedesktop.DBus.Properties'
 EXPECTED_SLOT_FILE = '/data/rauc/expected-slot'
 MARK_GOOD_DELAY_S = 60
 
+REQUIRED_SERVICES = [
+    ('sys-monitord', 'org.agentos.SysMonitord', '/org/agentos/SysMonitord'),
+    ('auditor', 'org.agentos.Auditor', '/org/agentos/Auditor'),
+    ('policy-engine', 'org.agentos.PolicyEngine', '/org/agentos/PolicyEngine'),
+    ('audio-brokerd', 'org.agentos.AudioBrokerd', '/org/agentos/AudioBrokerd'),
+    ('fs-brokerd', 'org.agentos.FsBrokerd', '/org/agentos/FsBrokerd'),
+    ('net-brokerd', 'org.agentos.NetBrokerd', '/org/agentos/NetBrokerd'),
+    ('broker-dispatchd', 'org.agentos.BrokerDispatchd', '/org/agentos/BrokerDispatchd'),
+    ('agentd', 'org.agentos.Agentd', '/org/agentos/Agentd'),
+    ('inference-routerd', 'org.agentos.InferenceRouterd', '/org/agentos/InferenceRouterd'),
+    ('model-managerd', 'org.agentos.ModelManagerd', '/org/agentos/ModelManagerd'),
+    ('taskd', 'org.agentos.Taskd', '/org/agentos/Taskd'),
+    ('ui-web', 'org.agentos.UiWeb', '/org/agentos/UiWeb'),
+]
+
+OPTIONAL_SERVICES = [
+    ('voice-pipelined', 'org.agentos.VoicePipelined', '/org/agentos/VoicePipelined'),
+]
+
 
 class UpdateManagerd(dbus.service.Object):
     def __init__(self, bus):
@@ -146,22 +165,7 @@ class UpdateManagerd(dbus.service.Object):
 
     def _check_all_services(self):
         """Check Health() on all AgentOS services."""
-        services = [
-            ('sys-monitord', 'org.agentos.SysMonitord', '/org/agentos/SysMonitord'),
-            ('auditor', 'org.agentos.Auditor', '/org/agentos/Auditor'),
-            ('policy-engine', 'org.agentos.PolicyEngine', '/org/agentos/PolicyEngine'),
-            ('audio-brokerd', 'org.agentos.AudioBrokerd', '/org/agentos/AudioBrokerd'),
-            ('fs-brokerd', 'org.agentos.FsBrokerd', '/org/agentos/FsBrokerd'),
-            ('net-brokerd', 'org.agentos.NetBrokerd', '/org/agentos/NetBrokerd'),
-            ('broker-dispatchd', 'org.agentos.BrokerDispatchd', '/org/agentos/BrokerDispatchd'),
-            ('agentd', 'org.agentos.Agentd', '/org/agentos/Agentd'),
-            ('inference-routerd', 'org.agentos.InferenceRouterd', '/org/agentos/InferenceRouterd'),
-            ('model-managerd', 'org.agentos.ModelManagerd', '/org/agentos/ModelManagerd'),
-            ('taskd', 'org.agentos.Taskd', '/org/agentos/Taskd'),
-            ('voice-pipelined', 'org.agentos.VoicePipelined', '/org/agentos/VoicePipelined'),
-            ('ui-web', 'org.agentos.UiWeb', '/org/agentos/UiWeb'),
-        ]
-        for name, bus_name, obj_path in services:
+        for name, bus_name, obj_path in REQUIRED_SERVICES:
             try:
                 proxy = self._bus.get_object(bus_name, obj_path)
                 iface = dbus.Interface(proxy, bus_name)
@@ -172,6 +176,18 @@ class UpdateManagerd(dbus.service.Object):
             except Exception as e:
                 logger.warning('service %s health check failed: %s', name, e)
                 return False
+
+        for name, bus_name, obj_path in OPTIONAL_SERVICES:
+            try:
+                proxy = self._bus.get_object(bus_name, obj_path)
+                iface = dbus.Interface(proxy, bus_name)
+                status, _, _ = iface.Health()
+                if str(status) != 'healthy':
+                    logger.info('optional service %s is not healthy: %s',
+                                name, status)
+            except Exception as e:
+                logger.info('optional service %s unavailable: %s', name, e)
+
         return True
 
     def _do_mark_good(self):
