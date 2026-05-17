@@ -72,8 +72,10 @@ document.addEventListener('DOMContentLoaded', () => {
 async function renderSystem(main) {
     main.innerHTML = '<div class="section-title">Metrics</div>' +
         '<div id="metrics" class="cards"></div>' +
-        '<div class="section-title">Services</div>' +
-        '<div id="health" class="health-grid"></div>';
+        '<div class="section-title">Core Services</div>' +
+        '<div id="health-core" class="health-grid"></div>' +
+        '<div class="section-title">Optional Adapters</div>' +
+        '<div id="health-optional" class="health-grid"></div>';
 
     async function refresh() {
         try {
@@ -82,7 +84,7 @@ async function renderSystem(main) {
                 api('GET', '/api/system'),
             ]);
             renderMetrics($('#metrics'), sys);
-            renderHealth($('#health'), health);
+            renderHealth(health);
         } catch (e) {
             $('#metrics').innerHTML = '<div class="card">Error loading metrics</div>';
         }
@@ -136,15 +138,28 @@ function renderMetrics(el, sys) {
     `;
 }
 
-function renderHealth(el, health) {
-    const items = Object.entries(health).map(([name, info]) => `
+function renderHealthGroup(el, entries) {
+    if (!entries.length) {
+        el.innerHTML = '<div class="loading">No services</div>';
+        return;
+    }
+    const items = entries.map(([name, info]) => `
         <div class="health-item">
             <div class="health-dot ${esc(info.status)}"></div>
             <div class="health-name">${esc(name)}</div>
+            ${info.required ? '' : '<div class="health-tag">optional</div>'}
             <div class="health-uptime">${fmtUptime(info.uptime)}</div>
         </div>
     `).join('');
     el.innerHTML = items;
+}
+
+function renderHealth(health) {
+    const entries = Object.entries(health);
+    renderHealthGroup($('#health-core'),
+        entries.filter(([, info]) => info.group !== 'optional'));
+    renderHealthGroup($('#health-optional'),
+        entries.filter(([, info]) => info.group === 'optional'));
 }
 
 // ── Chat page ────────────────────────────────────────────

@@ -29,22 +29,27 @@ logger = logging.getLogger('ui-web')
 HTTP_PORT = 8080
 STATIC_DIR = '/usr/share/agentos/ui-web'
 
-# All AgentOS services for health polling
-SERVICES = [
-    ('sys-monitord',      'org.agentos.SysMonitord',       '/org/agentos/SysMonitord'),
-    ('auditor',           'org.agentos.Auditor',           '/org/agentos/Auditor'),
-    ('policy-engine',     'org.agentos.PolicyEngine',      '/org/agentos/PolicyEngine'),
-    ('audio-brokerd',     'org.agentos.AudioBrokerd',      '/org/agentos/AudioBrokerd'),
-    ('fs-brokerd',        'org.agentos.FsBrokerd',         '/org/agentos/FsBrokerd'),
-    ('net-brokerd',       'org.agentos.NetBrokerd',        '/org/agentos/NetBrokerd'),
-    ('broker-dispatchd',  'org.agentos.BrokerDispatchd',   '/org/agentos/BrokerDispatchd'),
-    ('agentd',            'org.agentos.Agentd',            '/org/agentos/Agentd'),
-    ('taskd',             'org.agentos.Taskd',             '/org/agentos/Taskd'),
-    ('inference-routerd', 'org.agentos.InferenceRouterd',  '/org/agentos/InferenceRouterd'),
-    ('model-managerd',    'org.agentos.ModelManagerd',     '/org/agentos/ModelManagerd'),
-    ('voice-pipelined',   'org.agentos.VoicePipelined',    '/org/agentos/VoicePipelined'),
-    ('update-managerd',   'org.agentos.UpdateManagerd',    '/org/agentos/UpdateManagerd'),
-    ('ui-web',            'org.agentos.UiWeb',             '/org/agentos/UiWeb'),
+# Services for health polling. Optional adapters are reported separately so
+# a text-first system does not look degraded when voice input is not installed.
+SERVICE_GROUPS = [
+    ('core', True, [
+        ('sys-monitord',      'org.agentos.SysMonitord',       '/org/agentos/SysMonitord'),
+        ('auditor',           'org.agentos.Auditor',           '/org/agentos/Auditor'),
+        ('policy-engine',     'org.agentos.PolicyEngine',      '/org/agentos/PolicyEngine'),
+        ('audio-brokerd',     'org.agentos.AudioBrokerd',      '/org/agentos/AudioBrokerd'),
+        ('fs-brokerd',        'org.agentos.FsBrokerd',         '/org/agentos/FsBrokerd'),
+        ('net-brokerd',       'org.agentos.NetBrokerd',        '/org/agentos/NetBrokerd'),
+        ('broker-dispatchd',  'org.agentos.BrokerDispatchd',   '/org/agentos/BrokerDispatchd'),
+        ('agentd',            'org.agentos.Agentd',            '/org/agentos/Agentd'),
+        ('taskd',             'org.agentos.Taskd',             '/org/agentos/Taskd'),
+        ('inference-routerd', 'org.agentos.InferenceRouterd',  '/org/agentos/InferenceRouterd'),
+        ('model-managerd',    'org.agentos.ModelManagerd',     '/org/agentos/ModelManagerd'),
+        ('update-managerd',   'org.agentos.UpdateManagerd',    '/org/agentos/UpdateManagerd'),
+        ('ui-web',            'org.agentos.UiWeb',             '/org/agentos/UiWeb'),
+    ]),
+    ('optional', False, [
+        ('voice-pipelined',   'org.agentos.VoicePipelined',    '/org/agentos/VoicePipelined'),
+    ]),
 ]
 
 mimetypes.add_type('application/javascript', '.js')
@@ -225,21 +230,26 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     def _handle_health(self):
         results = {}
-        for name, bus_name, obj_path in SERVICES:
-            ok, result = self.dbus_client.call(
-                bus_name, obj_path, bus_name, 'Health')
-            if ok:
-                results[name] = {
-                    'status': str(result[0]),
-                    'details': str(result[1]),
-                    'uptime': int(result[2]),
-                }
-            else:
-                results[name] = {
-                    'status': 'unreachable',
-                    'details': str(result),
-                    'uptime': 0,
-                }
+        for group, required, services in SERVICE_GROUPS:
+            for name, bus_name, obj_path in services:
+                ok, result = self.dbus_client.call(
+                    bus_name, obj_path, bus_name, 'Health')
+                if ok:
+                    results[name] = {
+                        'status': str(result[0]),
+                        'details': str(result[1]),
+                        'uptime': int(result[2]),
+                        'group': group,
+                        'required': required,
+                    }
+                else:
+                    results[name] = {
+                        'status': 'unreachable',
+                        'details': str(result),
+                        'uptime': 0,
+                        'group': group,
+                        'required': required,
+                    }
         self._send_json(200, results)
 
     # ── System metrics ────────────────────────────────────
